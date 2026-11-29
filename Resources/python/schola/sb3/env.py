@@ -124,6 +124,39 @@ class BaseVecEnv(Sb3VecEnv):
         self.next_actions: dict[int, dict[str, Any]] | None = None
         super().__init__(id_manager.num_ids, obs_space, action_space)
 
+    def _environment_reset_settings(
+        self,
+    ) -> tuple[list[int | None], list[dict[str, Any]]]:
+        """Collapse SB3 agent-slot settings to one entry per Schola environment.
+
+        A reset is shared by every agent in an environment. Its first flattened
+        agent slot supplies the seed; ``seed()`` still returns SB3's per-slot
+        seed list. All slots in that environment must specify the same options
+        as serialized by the protocol (option values are strings on the wire).
+        Validate every environment before any reset is sent.
+        """
+        if len(self._options) != self.num_envs:
+            raise ValueError(
+                f"Expected options list length {self.num_envs}, got {len(self._options)}."
+            )
+        seeds = []
+        options = []
+        for env_id, agent_ids in enumerate(self.id_manager.ids):
+            first_slot = self.id_manager[env_id, agent_ids[0]]
+            shared_options = self._options[first_slot]
+            wire_options = {key: str(value) for key, value in shared_options.items()}
+            for agent_id in agent_ids[1:]:
+                slot_options = self._options[self.id_manager[env_id, agent_id]]
+                if {
+                    key: str(value) for key, value in slot_options.items()
+                } != wire_options:
+                    raise ValueError(
+                        f"Agents in environment {env_id} must use the same reset options."
+                    )
+            seeds.append(self._seeds[first_slot])
+            options.append(shared_options)
+        return seeds, options
+
     def _process_reset(
         self,
         obs: list[dict[str, VecEnvObs]],
@@ -352,9 +385,8 @@ class VecEnv(BaseVecEnv):
         self.simulator.stop()
 
     def reset(self) -> VecEnvObs:
-        obs, nested_infos = self.protocol.send_reset_msg(
-            seeds=self._seeds, options=self._options
-        )
+        seeds, options = self._environment_reset_settings()
+        obs, nested_infos = self.protocol.send_reset_msg(seeds=seeds, options=options)
         self._reset_seeds()
         self._reset_options()
         return self._process_reset(cast(list[dict[str, VecEnvObs]], obs), nested_infos)

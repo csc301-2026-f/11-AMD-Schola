@@ -327,19 +327,22 @@ class AsyncVecEnv(BaseVecEnv):
         self._options = deepcopy(options)
 
     def reset(self) -> VecEnvObs:
+        seeds, options = self._environment_reset_settings()
+
         async def _do_reset() -> (
             tuple[list[dict[str, Any]], list[dict[str, dict[str, str]]]]
         ):
             obs_all: list[Any] = []
             info_all: list[Any] = []
             off = 0
-            for proto, nflat in zip(self.protocols, self._segment_flat_sizes):
-                seeds = self._seeds[off : off + nflat] if self._seeds else None
-                opts = self._options[off : off + nflat] if self._options else None
-                o, inf = await proto.send_reset_msg(seeds=seeds, options=opts)
+            for proto, ids in zip(self.protocols, self._segment_id_managers):
+                count = ids.num_envs
+                o, inf = await proto.send_reset_msg(
+                    seeds=seeds[off : off + count], options=options[off : off + count]
+                )
                 obs_all.extend(o)
                 info_all.extend(inf)
-                off += nflat
+                off += count
             return obs_all, info_all
 
         obs, nested_infos = self._run(_do_reset())

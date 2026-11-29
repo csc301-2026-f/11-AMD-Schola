@@ -1,18 +1,27 @@
 # Unity Training (US4)
 
-This folder contains the Unity-side training connection. `TrainingServer` runs a
-loopback TCP endpoint and dispatches requests to `TrainingSession` on Unity's main
-thread. The session speaks `IMultiAgentEnvironment` (a single-agent
-`ScholaEnvironment` is wrapped under the id `SingleAgent`). The packaged Python
-adapter exposes Schola's existing gRPC `GymService` and translates messages using
-`TrainingWire`'s versioned JSON format (version 2 keys every agent by id).
+This folder contains the Unity-side training connection.
 
-See [the training guide](../Documentation~/training.md) for setup and supported
-behavior, including multi-agent scenes. `schola unity train` starts the adapter
-and trains with existing Schola SB3 wrappers. `schola unity bridge` exposes the
-adapter for a separate trainer such as RLlib. Unity listens on port 8001 by
-default; the separate gRPC adapter defaults to 8000. Native gRPC and generated
-C# messages are not required by this implementation.
+**Shipped default (TCP):** `TrainingServer` runs a loopback TCP endpoint and
+dispatches requests to `TrainingSession` on Unity's main thread. The packaged
+Python adapter (`schola unity bridge` / default `schola unity train`) hosts
+Schola's gRPC `GymService` and translates to TCP JSON via `TrainingWire`
+(version 2). Unity TCP default port **8001**; adapter gRPC default **8000**.
+
+**Editor gRPC (additive):** `GrpcTrainingServer` hosts `GymService` in-process
+(Unreal parity) using generated sources under `Generated/` and Editor-only
+plugins under `Plugins/Grpc/`. Default port **8000**, override with
+`-ScholaPort=`. Train with:
+
+```bash
+schola unity train --direct --port 8000 ...
+```
+
+(`credential_mode=insecure`). TCP is **not** removed; keep using it for demos
+until the gRPC path is validated on your machine.
+
+The session speaks `IMultiAgentEnvironment` (a single-agent `ScholaEnvironment`
+is wrapped under the id `SingleAgent`). See [the training guide](../Documentation~/training.md).
 
 ## Optional direct-gRPC code generation tooling
 

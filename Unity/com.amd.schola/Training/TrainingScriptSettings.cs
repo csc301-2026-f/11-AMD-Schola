@@ -160,11 +160,28 @@ namespace AMD.Schola.Training
         /// The script and full command line to launch, including the server arguments
         /// so the script connects to the right port.
         /// </summary>
-        public LaunchableScript GetLaunchableScript(int unityPort, int timeoutSeconds)
+        public LaunchableScript GetLaunchableScript(int unityPort, int timeoutSeconds) =>
+            GetLaunchableScript(unityPort, timeoutSeconds, directGrpc: false);
+
+        /// <param name="directGrpc">
+        /// When true, connect <c>schola unity train --direct</c> to Unity's GymService port
+        /// (no TCP bridge). When false, keep the existing <c>--unity-port</c> TCP adapter path.
+        /// </param>
+        public LaunchableScript GetLaunchableScript(
+            int unityPort,
+            int timeoutSeconds,
+            bool directGrpc
+        )
         {
             var builder = new ScriptArgBuilder();
             GenerateTrainingArgs(builder);
-            builder.AddIntArg("unity-port", unityPort);
+            if (directGrpc)
+            {
+                builder.AddFlag("direct");
+                builder.AddIntArg("port", unityPort);
+            }
+            else
+                builder.AddIntArg("unity-port", unityPort);
             builder.AddIntArg("timeout", timeoutSeconds);
 
             var script = GetBaseScript();

@@ -32,6 +32,8 @@ def bridge(unity_port: int = 8001, port: int = 8000, timeout: float = 30):
 @app.command
 def train(
     unity_port: int = 8001,
+    port: int = 8000,
+    direct: bool = False,
     timesteps: int = 10000,
     checkpoint: Path = Path("ckpt/unity_ppo"),
     seed: int = 0,
@@ -41,8 +43,12 @@ def train(
 ):
     """Train PPO using Schola's existing SB3 environment and save a checkpoint.
 
-    Start Unity Play Mode with a TrainingServer first. Continuous action spaces
-    must have finite bounds (set TranslateActuator.MaxDisplacement above zero).
+    By default start Unity Play Mode with a TCP TrainingServer, then this command
+    starts the Python gRPC adapter. Pass --direct to talk to Unity's in-Editor
+    GymService (GrpcTrainingServer) on --port instead (credential_mode=insecure).
+
+    Continuous action spaces must have finite bounds (set
+    TranslateActuator.MaxDisplacement above zero).
 
     A multi-agent Unity environment trains one shared policy: each agent is one
     slot of the vectorized environment, so every agent needs the same observation
@@ -64,11 +70,10 @@ def train(
     from schola.core.simulators.external_simulator import ExternalSimulator
     from schola.sb3.env import VecEnv
     from schola.sb3.utils import VecMergeDictActionWrapper
-    from schola.unity.bridge import UnityBridgeServer
 
-    with UnityBridgeServer(unity_port, port=0, timeout=timeout) as adapter:
+    def _run(protocol: GrpcProtocol):
         try:
-            env = VecEnv(ExternalSimulator(), GrpcProtocol("127.0.0.1", adapter.port))
+            env = VecEnv(ExternalSimulator(), protocol)
         except AssertionError as error:
             # Only space-mismatch asserts map to the shared-policy guidance.
             if "Space Mismatch" not in str(error):
@@ -112,13 +117,21 @@ def train(
             if export_onnx or onnx_path is not None:
                 from schola.sb3.export import save_model_as_onnx
 
-                if onnx_path is None:
-                    onnx_path = checkpoint.with_suffix(".onnx")
-                onnx_path.parent.mkdir(parents=True, exist_ok=True)
-                save_model_as_onnx(model, str(onnx_path), action_space=action_space)
-                print(f"Exported ONNX policy to {onnx_path}", flush=True)
+                target = onnx_path if onnx_path is not None else checkpoint.with_suffix(".onnx")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                save_model_as_onnx(model, str(target), action_space=action_space)
+                print(f"Exported ONNX policy to {target}", flush=True)
         finally:
             env.close()
+
+    if direct:
+        _run(GrpcProtocol("127.0.0.1", port, credential_mode="insecure"))
+        return
+
+    from schola.unity.bridge import UnityBridgeServer
+
+    with UnityBridgeServer(unity_port, port=0, timeout=timeout) as adapter:
+        _run(GrpcProtocol("127.0.0.1", adapter.port))
 
 
 if __name__ == "__main__":

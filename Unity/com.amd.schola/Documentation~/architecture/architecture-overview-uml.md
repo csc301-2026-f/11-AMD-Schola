@@ -2,7 +2,7 @@
 
 Simplified view of US1–US5 on `main`: Runtime agents and environments, the Python↔Unity training bridge, and local inference. For exhaustive diagrams, sequences, and type inventory, see [`us1-us4-uml.md`](us1-us4-uml.md) (filename is historical; that file already covers US5).
 
-**Shipped training path:** Python hosts `GymService` (gRPC, default ~8000); Unity hosts `TrainingServer` (TCP/JSON, default 8001, wire VERSION 2). States return on the wire. `ITrainingStateSink` exists on environments but is unused by the training connector. Optional Unity-hosted gRPC under `Training/Generated/` is tooling only.
+**Shipped training path (default):** Python hosts `GymService` (gRPC, default ~8000); Unity hosts `TrainingServer` (TCP/JSON, default 8001, wire VERSION 2). States return on the wire. `ITrainingStateSink` exists on environments but is unused by the training connector. **Additive Editor path:** `GrpcTrainingServer` hosts `GymService` in-process (`Training/Grpc/`, `Training/Generated/`, `Plugins/Grpc/`) for `schola unity train --direct`.
 
 ---
 

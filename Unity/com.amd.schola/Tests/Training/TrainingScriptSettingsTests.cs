@@ -29,6 +29,20 @@ namespace AMD.Schola.Tests.Training
         }
 
         [Test]
+        public void DirectGrpc_UsesDirectFlagAndPortInsteadOfUnityPort()
+        {
+            var script = new TrainingScriptSettings().GetLaunchableScript(
+                8000,
+                30,
+                directGrpc: true
+            );
+
+            Assert.That(script.Args, Does.Contain("--direct"));
+            Assert.That(script.Args, Does.Contain("--port 8000"));
+            Assert.That(script.Args, Does.Not.Contain("--unity-port"));
+        }
+
+        [Test]
         public void Builtin_OnnxPath_ReplacesExportFlagAndIsQuoted()
         {
             var settings = new TrainingScriptSettings();

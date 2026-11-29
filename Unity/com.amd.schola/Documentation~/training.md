@@ -25,9 +25,25 @@ schola unity train --timesteps 10000 --checkpoint ckpt/unity_ppo --export-onnx
 This starts the packaged adapter automatically, trains PPO using Schola's existing
 `VecEnv` and `VecMergeDictActionWrapper`, and saves `ckpt/unity_ppo.zip`. The
 trainer rounds the requested number of timesteps up to complete 128-step rollouts.
-Ctrl+C interrupts training; a checkpoint is saved on normal completion. There is
-no Unity-native gRPC library to install. A checkpoint is an SB3 model, not a Unity
-inference asset; model export and loading belong to US5.
+Ctrl+C interrupts training; a checkpoint is saved on normal completion. A
+checkpoint is an SB3 model, not a Unity inference asset; model export and loading
+belong to US5.
+
+### Dual training paths
+
+| Path | Unity component | Default port | Python command |
+| --- | --- | --- | --- |
+| **TCP (default)** | `TrainingServer` | **8001** | `schola unity train` (starts the Python bridge) or `schola unity bridge` |
+| **Editor gRPC (additive)** | `GrpcTrainingServer` | **8000** (`-ScholaPort=` override) | `schola unity train --direct --port 8000` |
+
+The TCP path keeps Unity in plain C# and translates through the packaged Python
+`GymService` adapter. The Editor gRPC path hosts Schola's `GymService` in-process
+(Unreal parity) using Editor-only Grpc.Core plugins under `Plugins/Grpc/`. TCP is
+unchanged and remains the demo default. Build a gRPC scene with
+**Tools > Schola > Create gRPC Training Demo Scene**, enter Play Mode, then run
+`--direct`. On Apple Silicon, Grpc.Core 2.46.6 only ships an **osx-x64** native
+library; run the Editor under Rosetta or use a linux/windows host until an
+osx-arm64 binary is available.
 
 ## Run training on Play
 
@@ -58,15 +74,18 @@ without changing the setting.
    `ScholaMultiAgentEnvironment`. Provide `IReward` and `IEpisodeStatus` on each
    agent (or under that agent). Without them rewards remain zero and that agent
    never finishes.
-3. Add **Schola > Training Server** to the environment GameObject, or assign its
-   Environment / Multi Agent Environment field explicitly. Default Port is
-   **8001**.
+3. Add **Schola > Training Server** (TCP, default port **8001**) or
+   **Schola > gRPC Training Server** (Editor GymService, default port **8000**)
+   to the environment GameObject, or assign its Environment / Multi Agent
+   Environment field explicitly. Do not enable both servers on the same scene
+   unless they use different ports and you know which path the trainer will use.
 4. For PPO with `TranslateActuator`, set **Max Displacement** above zero, e.g.
    **0.1**. This publishes and enforces per-axis finite bounds. Zero retains the
    existing unbounded action behavior, which the PPO convenience command rejects.
 5. Disable any deterministic sample controller or inference stepper that also
    controls these agents. Enable Run In Background and enter Play Mode.
-6. Run `schola unity train --unity-port 8001`, optionally setting `--seed`,
+6. For TCP: run `schola unity train --unity-port 8001`. For Editor gRPC: run
+   `schola unity train --direct --port 8000`. Optionally set `--seed`,
    `--timesteps`, `--checkpoint`, `--timeout` (seconds per Unity exchange),
    `--export-onnx` and `--onnx-path`.
 
@@ -172,9 +191,11 @@ not implement it.
 ## Verification
 
 Run Unity EditMode tests, including assembly `AMD.Schola.Tests.Training`, in Test
-Runner. Python adapter tests are in `Test/unity/test_bridge.py`; the optional live
-tests exercise the real Unity transport, Schola's existing gRPC client, episode
-boundaries, PPO updates and checkpoint reload.
+Runner (covers TCP `TrainingServer` and Editor `GrpcTrainingServer`). Python
+adapter tests are in `Test/unity/test_bridge.py`; `--direct` wiring is covered by
+`Test/unity/test_direct_train.py`. The optional live tests exercise the real Unity
+TCP transport, Schola's existing gRPC client, episode boundaries, PPO updates and
+checkpoint reload.
 
 For a batch integration host, create a dedicated Unity project that installs this
 package and lists `com.amd.schola` in the manifest's `testables`. Then run the

@@ -137,10 +137,11 @@ There are no API keys or accounts to set up. The settings below are the only one
 
 | Setting | Default | Where to change it |
 | --- | --- | --- |
-| Unity training server port | `8001`, loopback only | **Port** on the **Training Server** component, and `--unity-port` on the command |
+| Unity TCP training server port | `8001`, loopback only | **Port** on the **Training Server** component, and `--unity-port` on the command |
+| Editor gRPC GymService port | `8000`, loopback only (`GrpcTrainingServer`) | **Port** / `-ScholaPort=`, and `schola unity train --direct --port` |
 | Python adapter port | `8000` for `schola unity bridge` (`schola unity train` picks a free port) | `--port` on `schola unity bridge` |
-| Request timeout | 30 seconds | **Request Timeout Seconds** on the Training Server, and `--timeout` on the command |
-| Launch the trainer on Play | Off | **Run Script On Play** and **Python Env Settings** on the Training Server |
+| Request timeout | 30 seconds | **Request Timeout Seconds** on the Training Server or gRPC Training Server, and `--timeout` on the command |
+| Launch the trainer on Play | Off | **Run Script On Play** and **Python Env Settings** on the Training Server (or gRPC Training Server, which passes `--direct`) |
 | Training length and seed | 10000 timesteps and seed 0 | **Timesteps** and **Seed** on the Training Server, or `--timesteps` and `--seed` on the command |
 | Model files | `ckpt/unity_ppo.zip` and `ckpt/unity_ppo.onnx` | **Checkpoint Path** and **Onnx Path** on the Training Server, or `--checkpoint` and `--onnx-path` on the command |
 | CI secrets (maintainers only) | `UNITY_LICENSE`, `UNITY_EMAIL` and `UNITY_PASSWORD` | GitHub repository secrets, and their values are never committed |
@@ -174,7 +175,8 @@ flowchart LR
         Agent --> Env["ScholaEnvironment or<br/>ScholaMultiAgentEnvironment"]
         Hooks["Reward and episode-status<br/>components"] --> Env
         Env --> Session["TrainingSession"]
-        Session --> Server["TrainingServer<br/>127.0.0.1:8001"]
+        Session --> Server["TrainingServer TCP :8001"]
+        Session --> GrpcServer["GrpcTrainingServer :8000<br/>(Editor optional)"]
         Model[("ONNX model")] --> Runner["PolicyRunner + SentisPolicy"]
         Runner --> Agent
     end
@@ -184,12 +186,13 @@ flowchart LR
         Trainer --> Export["ONNX export"]
     end
     Server <-->|"versioned JSON, this machine only"| Bridge
+    GrpcServer <-->|"direct GymService insecure"| Trainer
     Export -.-> Model
 ```
 
 - **Agent layer** in `Runtime/`. `ScholaAgent` combines the readings of its sensors into one named group of observations and passes each part of an action to the matching actuator. Spaces describe the shape of the data (Box, Discrete, MultiBinary and Dict) and points hold actual values, which mirrors Schola's protocol files in `Proto/`.
 - **Episode layer** in `Runtime/Environment/`. On reset an environment puts every object back where it started. On each step it applies the actions, asks each agent's reward and episode-status components for results, and then reads fresh observations.
-- **Training layer** in `Training/` and `Resources/python/schola/unity/`. `TrainingServer` receives requests on a background thread but hands each one to `TrainingSession` on Unity's main thread, one per frame, because Unity only allows scene changes there. The Python adapter offers Schola's existing gRPC `GymService`, so Schola's trainers work unchanged, and it talks to Unity with small JSON messages. That keeps the Unity package in plain C# with no native gRPC plugin to build for each platform.
+- **Training layer** in `Training/` and `Resources/python/schola/unity/`. `TrainingServer` (TCP, default) receives requests on a background thread but hands each one to `TrainingSession` on Unity's main thread. The Python adapter offers Schola's existing gRPC `GymService` over JSON. Optionally, Editor-only `GrpcTrainingServer` hosts `GymService` in-process for `schola unity train --direct`.
 - **Inference layer** in `Inference/` and `Runtime/Steppers/`. `PolicyRunner` sets up a `SimpleStepper` that observes, asks `SentisPolicy` to run the ONNX model with Unity's Inference Engine, and acts, once per frame through `StepperRunner`.
 
 The interfaces (`IAgent`, `ISensor`, `IActuator`, `IEnvironment`, `IMultiAgentEnvironment`, `IPolicy` and `IStepper`) follow Unreal Schola's, so someone who knows the Unreal plugin will recognise each piece. A single-agent environment is handed to training as a group of one agent named `SingleAgent`, just as in Unreal, so one training path serves both kinds of scene.
@@ -277,7 +280,7 @@ This section is for whoever continues the project, whether that is AMD or a new 
 | --- | --- | --- |
 | `Unity/com.amd.schola/Runtime/` | `AMD.Schola.Runtime` | Agents, sensors, actuators, spaces, points, environments and steppers. It depends on nothing else in the package. |
 | `Unity/com.amd.schola/Inference/` | `AMD.Schola.Inference` | `SentisPolicy` and `PolicyRunner`, which use Unity Inference Engine |
-| `Unity/com.amd.schola/Training/` | `AMD.Schola.Training` | `TrainingServer`, `TrainingSession`, the message format in `TrainingWire.cs`, and the trainer launcher, whose Inspector lives in `Training/Editor/` |
+| `Unity/com.amd.schola/Training/` | `AMD.Schola.Training` (+ Editor `Grpc` / `Generated`) | `TrainingServer`, optional Editor `GrpcTrainingServer`, `TrainingSession`, `TrainingWire`, and the trainer launcher in `Training/Editor/` |
 | `Unity/com.amd.schola/Tests/` | `AMD.Schola.Tests.EditMode` and `AMD.Schola.Tests.Training` | The Unity tests |
 | `Unity/com.amd.schola/Samples~/TrainingDemo/` | Sample runtime, editor and test assemblies | The Training Demo sample, with its scripts, scene builders, `Scenes/`, `Materials/`, bundled `Models/` and tests. Unity skips folders whose names end in `~` until a user imports the sample, so CI does not build or test this code. |
 | `Unity/com.amd.schola/Documentation~/` | None | The [setup guide](Unity/com.amd.schola/Documentation~/setup.md), [training guide](Unity/com.amd.schola/Documentation~/training.md), [Danger Zone guide](Unity/com.amd.schola/Documentation~/danger-zone.md) and the [validation record](Unity/com.amd.schola/Documentation~/validation.md) |

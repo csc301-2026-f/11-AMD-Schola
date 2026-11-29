@@ -7,7 +7,7 @@ US1 (observations), US2 (actions), US3 (episodes), US4 (train through Schola), a
 The Unity package has three cooperating layers:
 
 1. **Runtime agent and environment (US1–US3)** — Sensors collect observations, actuators apply actions, `ScholaAgent` aggregates them. `ScholaEnvironment` runs one agent; `ScholaMultiAgentEnvironment` runs many agents keyed by id. Both support optional reward and episode status.
-2. **Training connection (US4)** — Python hosts Schola’s existing `GymService` gRPC API. A TCP/JSON bridge talks to Unity’s `TrainingServer` → `TrainingSession` → `TrainingWire` → `IMultiAgentEnvironment` (`ScholaMultiAgentEnvironment`, or `ScholaEnvironment` via `SingleAgentEnvironmentAdapter`). `TrainingServer` can optionally launch the Python trainer on Play (**Run Script On Play**, Unreal gRPC Gym Connector parity). Unity does **not** host `GymService` on the shipped path. Python `GymEnv` remains one agent per env; `schola unity train` uses SB3 `VecEnv` and can train a `ScholaMultiAgentEnvironment` (shared policy, agents finish together). Single-agent scenes still go through `SingleAgentEnvironmentAdapter` under `"SingleAgent"`.
+2. **Training connection (US4)** — Default path: Python hosts Schola’s `GymService` gRPC API; a TCP/JSON bridge talks to Unity’s `TrainingServer` → `TrainingSession` → `TrainingWire` → `IMultiAgentEnvironment` (`ScholaMultiAgentEnvironment`, or `ScholaEnvironment` via `SingleAgentEnvironmentAdapter`). Additive Editor path: `GrpcTrainingServer` hosts `GymService` in-process (`schola unity train --direct`). Both can launch the trainer on Play (**Run Script On Play**). Python `GymEnv` remains one agent per env; `schola unity train` uses SB3 `VecEnv` and can train a `ScholaMultiAgentEnvironment` (shared policy, agents finish together). Single-agent scenes still go through `SingleAgentEnvironmentAdapter` under `"SingleAgent"`.
 3. **Local inference (US5)** — `PolicyRunner` / `SentisPolicy` drive the same `IAgent.Observe` / `IAgent.Act` loop without rewards, episode flags, or Python.
 
 Both training and inference share the agent’s observation and action path. Only training uses the environment’s reward, terminated/truncated, reset, and wire protocol.
@@ -60,7 +60,7 @@ flowchart LR
 | implemented | Solid box, no extra stereotype | Type on `main` in Runtime, Training, Inference, or Samples |
 | placeholder | `<<placeholder>>` | Contract on `main` with no Runtime framework class (`IReward`, `IEpisodeStatus`, `ITrainingStateSink`) |
 | Unreal | `<<Unreal>>` | Comparison type only; not a Unity type |
-| optional / future | `<<optional>>` | Direct Unity `GymService`, `Training/Generated/`, or `-ScholaPort=` smoke contract — tooling only, not the shipped path |
+| optional / future | `<<optional>>` | Editor `GrpcTrainingServer` / `Training/Generated/` (additive; TCP remains default) or future player `-ScholaPort=` smoke |
 
 Dashed associations mean optional, missing, or unused by the shipped training connector.
 
@@ -794,7 +794,7 @@ No competitive/cooperative configs exist in Unity.
 
 ### 4.4 Optional direct gRPC (`<<optional>>`)
 
-`Training/README.md` documents generating C# from `Proto/` into `Training/Generated/` and a future `-ScholaPort=` player smoke contract that would host `GymService` inside Unity (matching Unreal). That path is **not required** by the shipped TCP-plus-adapter implementation and has no committed generated baseline.
+Editor-only `GrpcTrainingServer` under `Training/Grpc/` hosts `GymService` in-process (generated sources in `Training/Generated/`, plugins in `Plugins/Grpc/`). Train with `schola unity train --direct --port 8000`. TCP-plus-adapter remains the default demo path. Player/IL2CPP `-ScholaPort=` smoke is still future work.
 
 ### 4.5 Historical notes
 
@@ -905,7 +905,7 @@ Both loops share `IAgent.Observe` / `IAgent.Act`. Only the environment/training 
 
 ## 7. Unity vs Unreal
 
-**What to take away:** Unity mirrors Unreal’s single- and multi-agent environment contracts, splits reward/status into interfaces, keeps `IAgent` minimal, and ships TCP/JSON instead of in-process `GymService`.
+**What to take away:** Unity mirrors Unreal’s single- and multi-agent environment contracts, splits reward/status into interfaces, keeps `IAgent` minimal, ships TCP/JSON by default, and offers Editor-only in-process `GymService` as an additive path.
 
 ```mermaid
 classDiagram
@@ -991,7 +991,7 @@ Differences that matter for Unity training:
 - Unreal environments fill `FAgentState.Reward` / `bTerminated` / `bTruncated` inside `Step`. They have no `IReward` / `IEpisodeStatus`.
 - Unity `IMultiAgentEnvironment` matches Unreal `IMultiAgentScholaEnvironment`: maps keyed by agent id, with reward and episode flags filled per agent inside `Step`. `TrainingSession` drives that multi-agent interface; a single-agent environment is wrapped by `SingleAgentEnvironmentAdapter`.
 - Unreal hosts `GymService` via `URPCGymConnector` / `UCommunicationManager`. Unity hosts TCP JSON; Python `schola.unity.bridge` hosts `GymService`.
-- Unreal **Run Script On Play** on `URPCGymConnector` ↔ Unity on `TrainingServer`: both can launch the trainer on Play and stop it when the session ends. Unity still does not host `GymService` in-process.
+- Unreal **Run Script On Play** on `URPCGymConnector` ↔ Unity on `TrainingServer` / `GrpcTrainingServer`: both can launch the trainer on Play and stop it when the session ends. Editor-only `GrpcTrainingServer` hosts `GymService` in-process (additive; TCP remains default).
 
 Sources: `Source/Schola/Public/Agent/AgentInterface.h`, `Source/ScholaTraining/Public/Environment/`, `Source/ScholaProtobuf/Public/GymConnectors/gRPC/gRPCGymConnector.h`.
 
@@ -1033,7 +1033,7 @@ Sources: `Source/Schola/Public/Agent/AgentInterface.h`, `Source/ScholaTraining/P
 | `IPolicy` / `SentisPolicy` | US5 | implemented | Local ONNX; Box obs; Box/Discrete actions; no MultiBinary |
 | `PolicyRunner` | US5 | implemented | Inspector entry: agents + `ModelAsset` → Sentis + stepper |
 | `IStepper` / `SimpleStepper` / `StepperRunner` | US5 | implemented | Observe-think-act; no reward or reset |
-| Unity-hosted `GymService` | US4 | optional | Direct gRPC / `Training/Generated/` / `-ScholaPort=`; not shipped |
+| `GrpcTrainingServer` / Unity-hosted `GymService` | US4 | implemented (Editor) | Additive in-process `GymService`; `--direct`; player smoke still future |
 | `IMultiAgentEnvironment` | multi-agent | implemented | Mirrors Unreal `IMultiAgentScholaEnvironment`; maps keyed by agent id; omit action to keep terminal state, send action to revive |
 | `ScholaMultiAgentEnvironment` | multi-agent | implemented | Many `ScholaAgent`s by id; validates all actions before any `Act`; per-agent reward/status; on `TrainingSession` path |
 | `SingleAgentEnvironmentAdapter` | multi-agent | implemented | Wraps `IEnvironment` under `DefaultAgentId` (`SingleAgent`) for `TrainingSession` |

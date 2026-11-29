@@ -47,12 +47,13 @@ namespace AMD.Schola.Samples.TrainingDemo.Tests
             yield return new UnityEngine.TestTools.ExitPlayMode();
         }
 
-        [TestCase(false)]
-        [TestCase(true)]
-        public void GeneratedScene_SavesReloadsAndHasOneActionDriver(bool inference)
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        public void GeneratedScene_SavesReloadsAndHasOneActionDriver(bool inference, bool useGrpc)
         {
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-            TrainingDemoSceneBuilder.Populate(inference);
+            TrainingDemoSceneBuilder.Populate(inference, null, useGrpc);
             const string path = "Assets/US6-test-scene.unity";
             try
             {
@@ -70,7 +71,11 @@ namespace AMD.Schola.Samples.TrainingDemo.Tests
                 Assert.That(agent.Actuators[0].MaxDisplacement, Is.EqualTo(0.1f));
                 Assert.That(
                     Object.FindFirstObjectByType<TrainingServer>() != null,
-                    Is.EqualTo(!inference)
+                    Is.EqualTo(!inference && !useGrpc)
+                );
+                Assert.That(
+                    Object.FindFirstObjectByType<GrpcTrainingServer>() != null,
+                    Is.EqualTo(!inference && useGrpc)
                 );
                 var runner = Object.FindFirstObjectByType<PolicyRunner>();
                 Assert.That(runner != null, Is.EqualTo(inference));

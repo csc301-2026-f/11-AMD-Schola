@@ -8,17 +8,20 @@ Python adapter (`schola unity bridge` / default `schola unity train`) hosts
 Schola's gRPC `GymService` and translates to TCP JSON via `TrainingWire`
 (version 2). Unity TCP default port **8001**; adapter gRPC default **8000**.
 
-**Editor gRPC (additive):** `GrpcTrainingServer` hosts `GymService` in-process
-(Unreal parity) using generated sources under `Generated/` and Editor-only
-plugins under `Plugins/Grpc/`. Default port **8000**, override with
-`-ScholaPort=`. Train with:
+**Editor gRPC (additive):** `GrpcTrainingServer` under `Training/Grpc/` hosts
+`GymService` in-process (Unreal parity) using generated sources under
+`Generated/` and Editor-only plugins under `Plugins/Grpc/`. Both gRPC assemblies
+are Editor-only so player builds keep the TCP path without native plugins.
+Default port **8000**, override with `-ScholaPort=`. Create a demo scene with
+**Tools > Schola > Create gRPC Training Demo Scene**, enter Play Mode, then:
 
 ```bash
-schola unity train --direct --port 8000 ...
+schola unity train --direct --port 8000 --timesteps 128 --checkpoint ckpt/grpc_smoke
 ```
 
-(`credential_mode=insecure`). TCP is **not** removed; keep using it for demos
-until the gRPC path is validated on your machine.
+(`credential_mode=insecure`). **Run Script On Play** on `GrpcTrainingServer`
+passes `--direct` automatically. TCP is **not** removed and remains the demo
+default. Apple Silicon Editors need Rosetta (Grpc.Core ships osx-x64 only).
 
 The session speaks `IMultiAgentEnvironment` (a single-agent `ScholaEnvironment`
 is wrapped under the id `SingleAgent`). See [the training guide](../Documentation~/training.md).

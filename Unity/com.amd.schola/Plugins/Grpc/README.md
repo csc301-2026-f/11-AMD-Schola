@@ -1,6 +1,7 @@
 # Grpc.Core (Editor-only)
 
 Managed and native libraries for Unity-hosted `GymService` (`GrpcTrainingServer`).
+These binaries are tracked in git (see `.gitignore` exceptions); `.meta` files alone are not enough for CI or Package Manager.
 
 | Package | Version |
 | --- | --- |

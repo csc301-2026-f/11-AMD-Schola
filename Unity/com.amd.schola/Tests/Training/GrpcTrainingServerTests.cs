@@ -181,7 +181,7 @@ namespace AMD.Schola.Tests.Training
                             Status = global::Schola.CommunicatorStatus.Good,
                             Reset = new global::Schola.Reset(),
                         };
-                        update.Reset.Environments[0] = new global::Schola.ResetArgs();
+                        update.Reset.Environments[0] = new global::Schola.EnvironmentSettings();
                         return client.UpdateStateAsync(update);
                     }
                 );

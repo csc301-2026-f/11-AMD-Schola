@@ -123,7 +123,7 @@ namespace AMD.Schola.Tests.Environment
         {
             m_Fixture.Reward.Reward = 1.5f;
             StepToTerminalPose();
-            var trainingCountAfterTerminal = m_Fixture.Sink.States.Count;
+            var trainingCountAfterTerminal = m_Fixture.Receiver.States.Count;
 
             var initial = m_Fixture.Environment.Reset();
 
@@ -134,12 +134,12 @@ namespace AMD.Schola.Tests.Environment
                 "Reset must return InitialAgentState, which cannot carry reward or done flags"
             );
             Assert.That(
-                m_Fixture.Sink.InitialStates,
+                m_Fixture.Receiver.InitialStates,
                 Has.Count.EqualTo(1),
-                "Reset must submit InitialAgentState to the sink"
+                "Reset must submit InitialAgentState to the receiver"
             );
             Assert.That(
-                m_Fixture.Sink.States,
+                m_Fixture.Receiver.States,
                 Has.Count.EqualTo(trainingCountAfterTerminal),
                 "Reset must not submit a training AgentState with the terminal reward"
             );
@@ -151,7 +151,7 @@ namespace AMD.Schola.Tests.Environment
             var status =
                 m_Fixture.AgentGo.AddComponent<ScholaEnvironmentTestFixture.TruncateAfterNStepsStatus>();
             status.MaxSteps = 2;
-            m_Fixture.Environment.SetEpisodeStatus(status);
+            m_Fixture.Environment.SetEpisodeStatusProvider(status);
 
             var step1 = m_Fixture.Environment.Step(m_Fixture.TranslateAction(0.1f));
             Assert.That(

@@ -31,7 +31,7 @@ namespace AMD.Schola
         [SerializeField]
         List<AgentSlot> m_Agents = new List<AgentSlot>();
 
-        ITrainingStateSink m_Sink;
+        ITrainingStateReceiver m_TrainingStateReceiver;
         readonly List<TransformSnapshot> m_PoseSnapshot = new List<TransformSnapshot>();
 
         // Terminal state of every agent that finished in the current episode, by agent id.
@@ -55,9 +55,9 @@ namespace AMD.Schola
             m_Initialized = false;
         }
 
-        public void SetTrainingStateSink(ITrainingStateSink sink)
+        public void SetTrainingStateReceiver(ITrainingStateReceiver receiver)
         {
-            m_Sink = sink;
+            m_TrainingStateReceiver = receiver;
         }
 
         /// <summary>
@@ -94,7 +94,7 @@ namespace AMD.Schola
             foreach (var slot in m_Agents)
             {
                 definitions[slot.Id] = new InteractionDefinition(
-                    slot.Agent.Define(),
+                    slot.Agent.DefineObservationSpace(),
                     slot.Agent.DefineActionSpace()
                 );
             }
@@ -144,7 +144,7 @@ namespace AMD.Schola
                 initial[slot.Id] = new InitialAgentState { Observations = slot.Agent.Observe() };
             }
 
-            m_Sink?.SubmitInitialStates(initial);
+            m_TrainingStateReceiver?.SubmitInitialStates(initial);
             return initial;
         }
 
@@ -195,7 +195,7 @@ namespace AMD.Schola
 
                 var agent = slot.Agent;
                 var reward = 0f;
-                var rewardHook = ResolveHook<IReward>(agent);
+                var rewardHook = ResolveHook<IRewardProvider>(agent);
                 if (rewardHook != null)
                 {
                     reward = rewardHook.ComputeReward();
@@ -203,7 +203,7 @@ namespace AMD.Schola
 
                 var terminated = false;
                 var truncated = false;
-                var statusHook = ResolveHook<IEpisodeStatus>(agent);
+                var statusHook = ResolveHook<IEpisodeStatusProvider>(agent);
                 if (statusHook != null)
                 {
                     statusHook.GetStatus(out terminated, out truncated);
@@ -223,7 +223,7 @@ namespace AMD.Schola
                 }
             }
 
-            m_Sink?.SubmitStates(states);
+            m_TrainingStateReceiver?.SubmitStates(states);
             return states;
         }
 
@@ -340,8 +340,8 @@ namespace AMD.Schola
         {
             foreach (var slot in m_Agents)
             {
-                ResolveHook<IReward>(slot.Agent)?.OnEpisodeReset();
-                ResolveHook<IEpisodeStatus>(slot.Agent)?.OnEpisodeReset();
+                ResolveHook<IRewardProvider>(slot.Agent)?.OnEpisodeReset();
+                ResolveHook<IEpisodeStatusProvider>(slot.Agent)?.OnEpisodeReset();
             }
         }
 

@@ -27,7 +27,7 @@ namespace AMD.Schola.Tests.Environment
         ScholaEnvironmentTestFixture.ScriptedReward m_RewardB;
         ScholaEnvironmentTestFixture.ScriptedEpisodeStatus m_StatusA;
         ScholaEnvironmentTestFixture.ScriptedEpisodeStatus m_StatusB;
-        ScholaEnvironmentTestFixture.InMemoryTrainingStateSink m_Sink;
+        ScholaEnvironmentTestFixture.InMemoryTrainingStateReceiver m_Receiver;
 
         [SetUp]
         public void SetUp()
@@ -36,7 +36,7 @@ namespace AMD.Schola.Tests.Environment
             m_Environment = m_Root.AddComponent<ScholaMultiAgentEnvironment>();
             m_AgentA = CreateAgent("AgentA", StartA, out m_RewardA, out m_StatusA);
             m_AgentB = CreateAgent("AgentB", StartB, out m_RewardB, out m_StatusB);
-            m_Sink = new ScholaEnvironmentTestFixture.InMemoryTrainingStateSink();
+            m_Receiver = new ScholaEnvironmentTestFixture.InMemoryTrainingStateReceiver();
             m_Environment.SetAgents(
                 new[]
                 {
@@ -44,7 +44,7 @@ namespace AMD.Schola.Tests.Environment
                     new KeyValuePair<string, ScholaAgent>(AgentBId, m_AgentB),
                 }
             );
-            m_Environment.SetTrainingStateSink(m_Sink);
+            m_Environment.SetTrainingStateReceiver(m_Receiver);
         }
 
         [TearDown]
@@ -101,9 +101,9 @@ namespace AMD.Schola.Tests.Environment
                 ),
                 StartB + new Vector3(0f, 0.7f, 0f)
             );
-            Assert.That(m_Sink.StateMaps, Has.Count.EqualTo(1));
-            Assert.That(m_Sink.StateMaps[0][AgentAId].Reward, Is.EqualTo(1.5f));
-            Assert.That(m_Sink.StateMaps[0][AgentBId].Truncated, Is.True);
+            Assert.That(m_Receiver.StateMaps, Has.Count.EqualTo(1));
+            Assert.That(m_Receiver.StateMaps[0][AgentAId].Reward, Is.EqualTo(1.5f));
+            Assert.That(m_Receiver.StateMaps[0][AgentBId].Truncated, Is.True);
         }
 
         [Test]
@@ -137,7 +137,7 @@ namespace AMD.Schola.Tests.Environment
                 ),
                 StartB
             );
-            Assert.That(m_Sink.InitialStateMaps, Has.Count.EqualTo(1));
+            Assert.That(m_Receiver.InitialStateMaps, Has.Count.EqualTo(1));
             Assert.That(m_StatusA.Terminated, Is.False);
         }
 
@@ -231,7 +231,7 @@ namespace AMD.Schola.Tests.Environment
 
             AssertPosition(m_AgentA.transform.position, beforeA);
             AssertPosition(m_AgentB.transform.position, beforeB);
-            Assert.That(m_Sink.StateMaps, Is.Empty);
+            Assert.That(m_Receiver.StateMaps, Is.Empty);
         }
 
         [Test]
@@ -295,7 +295,7 @@ namespace AMD.Schola.Tests.Environment
                 ),
                 StartB + new Vector3(0f, 1.4f, 0f)
             );
-            Assert.That(m_Sink.StateMaps, Has.Count.EqualTo(2));
+            Assert.That(m_Receiver.StateMaps, Has.Count.EqualTo(2));
         }
 
         [Test]
@@ -357,7 +357,7 @@ namespace AMD.Schola.Tests.Environment
             );
 
             AssertPosition(m_AgentB.transform.position, beforeB);
-            Assert.That(m_Sink.StateMaps, Has.Count.EqualTo(1));
+            Assert.That(m_Receiver.StateMaps, Has.Count.EqualTo(1));
         }
 
         [Test]
@@ -453,8 +453,8 @@ namespace AMD.Schola.Tests.Environment
             Assert.Throws<InvalidOperationException>(() => m_Environment.Initialize());
         }
 
-        /// <summary>Test-only <see cref="IReward"/> that counts how often it is asked.</summary>
-        public sealed class CountingReward : MonoBehaviour, IReward
+        /// <summary>Test-only <see cref="IRewardProvider"/> that counts how often it is asked.</summary>
+        public sealed class CountingReward : MonoBehaviour, IRewardProvider
         {
             public float Reward;
             public int Calls;
@@ -496,7 +496,7 @@ namespace AMD.Schola.Tests.Environment
 
             AssertPosition(m_AgentA.transform.position, beforeA);
             AssertPosition(m_AgentB.transform.position, beforeB);
-            Assert.That(m_Sink.StateMaps, Is.Empty);
+            Assert.That(m_Receiver.StateMaps, Is.Empty);
         }
 
         ScholaAgent CreateAgent(
@@ -669,7 +669,7 @@ namespace AMD.Schola.Tests.Environment
             Assert.That(second[ScholaEnvironment.DefaultAgentId].Terminated, Is.True);
             Assert.That(second[ScholaEnvironment.DefaultAgentId].Reward, Is.EqualTo(2f));
             AssertPosition(m_Fixture.AgentGo.transform.position, afterTerminal);
-            Assert.That(m_Fixture.Sink.States, Has.Count.EqualTo(1));
+            Assert.That(m_Fixture.Receiver.States, Has.Count.EqualTo(1));
 
             // An action for a finished agent steps it again.
             m_Fixture.Status.Terminated = false;
@@ -682,7 +682,7 @@ namespace AMD.Schola.Tests.Environment
             );
             Assert.That(revived[ScholaEnvironment.DefaultAgentId].Terminated, Is.False);
             Assert.That(revived[ScholaEnvironment.DefaultAgentId].Reward, Is.EqualTo(4f));
-            Assert.That(m_Fixture.Sink.States, Has.Count.EqualTo(2));
+            Assert.That(m_Fixture.Receiver.States, Has.Count.EqualTo(2));
 
             adapter.Reset();
             var third = adapter.Step(

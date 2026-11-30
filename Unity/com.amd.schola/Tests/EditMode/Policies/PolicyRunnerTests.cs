@@ -125,7 +125,7 @@ namespace AMD.Schola.Tests.Policies
             try
             {
                 var definition = new InteractionDefinition(
-                    m_Agent.Define(),
+                    m_Agent.DefineObservationSpace(),
                     m_Agent.DefineActionSpace()
                 );
                 Assert.That(policy.Init(definition), Is.True);

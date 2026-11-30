@@ -2,7 +2,7 @@
 
 Simplified view of US1–US5 on `main`: Runtime agents and environments, the Python↔Unity training bridge, and local inference. For exhaustive diagrams, sequences, and type inventory, see [`us1-us4-uml.md`](us1-us4-uml.md) (filename is historical; that file already covers US5).
 
-**Shipped training path:** Python hosts `GymService` (gRPC, default ~8000); Unity hosts `TrainingServer` (TCP/JSON, default 8001, wire VERSION 2). States return on the wire. `ITrainingStateSink` exists on environments but is unused by the training connector. Optional Unity-hosted gRPC under `Training/Generated/` is tooling only.
+**Shipped training path:** Python hosts `GymService` (gRPC, default ~8000); Unity hosts `TrainingServer` (TCP/JSON, default 8001, wire VERSION 2). States return on the wire. `ITrainingStateReceiver` exists on environments but is unused by the training connector. Optional Unity-hosted gRPC under `Training/Generated/` is tooling only.
 
 ---
 
@@ -93,7 +93,7 @@ classDiagram
   class ScholaAgent {
     +Sensors IReadOnlyList~PositionSensor~
     +Actuators IReadOnlyList~TranslateActuator~
-    +Define() Space
+    +DefineObservationSpace() Space
     +DefineActionSpace() Space
     +Observe() Point
     +Act(Point)
@@ -114,12 +114,12 @@ classDiagram
   class TranslateActuator {
     +ActionKey string
   }
-  class IReward {
+  class IRewardProvider {
     <<interface>>
     <<placeholder>>
     +ComputeReward() float
   }
-  class IEpisodeStatus {
+  class IEpisodeStatusProvider {
     <<interface>>
     <<placeholder>>
     +GetStatus(out terminated out truncated)
@@ -175,10 +175,10 @@ classDiagram
   ScholaEnvironment ..|> IEnvironment
   ScholaEnvironment "1" *-- "1" ScholaAgent
   ScholaMultiAgentEnvironment "1" *-- "*" ScholaAgent : by agent id
-  ScholaEnvironment ..> IReward : optional
-  ScholaEnvironment ..> IEpisodeStatus : optional
-  ScholaMultiAgentEnvironment ..> IReward : optional
-  ScholaMultiAgentEnvironment ..> IEpisodeStatus : optional
+  ScholaEnvironment ..> IRewardProvider : optional
+  ScholaEnvironment ..> IEpisodeStatusProvider : optional
+  ScholaMultiAgentEnvironment ..> IRewardProvider : optional
+  ScholaMultiAgentEnvironment ..> IEpisodeStatusProvider : optional
   ScholaEnvironment ..> AgentState : Step
   ScholaMultiAgentEnvironment ..> AgentState : Step
 
@@ -295,8 +295,8 @@ sequenceDiagram
 Short comparison for partner discussions (no full Unreal UML here):
 
 1. **Environments** — Unity `IEnvironment` / `IMultiAgentEnvironment` mirror Unreal single- and multi-agent contracts; Unity wraps single-agent under `"SingleAgent"` via `SingleAgentEnvironmentAdapter`.
-2. **Agent surface** — Unreal `IAgent` includes `Define` / status; Unity `IAgent` is Observe/Act only (`Define` is concrete on `ScholaAgent`).
-3. **Reward / done** — Unreal fills reward and flags inside env `Step`; Unity splits them into optional `IReward` / `IEpisodeStatus` (no Runtime framework class; samples implement them).
+2. **Agent surface** — Unreal `IAgent` includes `Define` / status; Unity `IAgent` is Observe/Act only (`DefineObservationSpace` is concrete on `ScholaAgent`).
+3. **Reward / done** — Unreal fills reward and flags inside env `Step`; Unity splits them into optional `IRewardProvider` / `IEpisodeStatusProvider` (no Runtime framework class; samples implement them).
 4. **Connector** — Unreal hosts `GymService` in-process (`URPCGymConnector`); Unity ships TCP/JSON and lets Python `schola.unity.bridge` host `GymService`.
 5. **Run Script On Play** — Same idea on both sides (`URPCGymConnector` ↔ `TrainingServer` + `LaunchableScript`): launch the trainer on Play, stop when the session ends.
 
@@ -307,7 +307,7 @@ Short comparison for partner discussions (no full Unreal UML here):
 | Marker | Meaning |
 | --- | --- |
 | Solid types | On `main` in Runtime, Training, Inference, or Python bridge |
-| `<<placeholder>>` | Contract with no Runtime framework class (`IReward`, `IEpisodeStatus`) |
+| `<<placeholder>>` | Contract with no Runtime framework class (`IRewardProvider`, `IEpisodeStatusProvider`) |
 | Dashed links | Optional binding or cross-process dependency |
 
-`ITrainingStateSink` is omitted from the primary diagram; it remains an optional environment hook unused by the shipped connector.
+`ITrainingStateReceiver` is omitted from the primary diagram; it remains an optional environment hook unused by the shipped connector.

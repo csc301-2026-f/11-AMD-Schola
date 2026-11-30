@@ -5,7 +5,7 @@ using UnityEngine;
 namespace AMD.Schola.Samples.TrainingDemo
 {
     /// <summary>Reward and episode hooks for a position-controlled cube reaching a target.</summary>
-    public sealed class TrainingDemoTask : MonoBehaviour, IReward, IEpisodeStatus
+    public sealed class TrainingDemoTask : MonoBehaviour, IRewardProvider, IEpisodeStatusProvider
     {
         [SerializeField]
         Transform m_Agent;

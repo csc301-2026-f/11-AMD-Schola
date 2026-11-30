@@ -55,7 +55,7 @@ without changing the setting.
 
 1. Configure each `ScholaAgent` with sensors and actuators (US1/US2).
 2. Assign the agent to a `ScholaEnvironment` (US3), or assign several agents to a
-   `ScholaMultiAgentEnvironment`. Provide `IReward` and `IEpisodeStatus` on each
+   `ScholaMultiAgentEnvironment`. Provide `IRewardProvider` and `IEpisodeStatusProvider` on each
    agent (or under that agent). Without them rewards remain zero and that agent
    never finishes.
 3. Add **Schola > Training Server** to the environment GameObject, or assign its
@@ -153,7 +153,7 @@ not implement it.
 ## Multi-agent training
 
 1. Add a `ScholaMultiAgentEnvironment` and register each `ScholaAgent` under a
-   stable string id. Put `IReward` and `IEpisodeStatus` on each agent (or under
+   stable string id. Put `IRewardProvider` and `IEpisodeStatusProvider` on each agent (or under
    that agent, but not under a nested agent). An agent with no episode status
    never finishes, so the environment never ends.
 2. Add **Schola > Training Server** to the same GameObject, or assign its

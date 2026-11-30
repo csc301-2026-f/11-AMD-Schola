@@ -4,7 +4,7 @@ using UnityEngine;
 namespace AMD.Schola.Samples.TrainingDemo
 {
     /// <summary>Planar reach-target task with randomized episodes and a swept circular hazard.</summary>
-    public sealed class DangerZoneTask : MonoBehaviour, IReward, IEpisodeStatus
+    public sealed class DangerZoneTask : MonoBehaviour, IRewardProvider, IEpisodeStatusProvider
     {
         [SerializeField]
         Transform m_Agent;
@@ -75,8 +75,8 @@ namespace AMD.Schola.Samples.TrainingDemo
             Episodes++;
         }
 
-        // ScholaEnvironment notifies both interfaces. Randomize once, through IReward.
-        void IEpisodeStatus.OnEpisodeReset() { }
+        // ScholaEnvironment notifies both interfaces. Randomize once, through IRewardProvider.
+        void IEpisodeStatusProvider.OnEpisodeReset() { }
 
         float RandomLane() => (float)(m_Random.NextDouble() * 3.2 - 1.6);
 

@@ -52,9 +52,9 @@ How the product changed between D2 and D3 is described in [`deliverables/D3/prod
 | Feedback | What we did |
 | --- | --- |
 | AMD (3 November) explained that a Box holding 0 and 1 does not mean the same thing to a trainer as a binary space. | MultiBinary spaces and points now exist on both the Unity and Python sides, and empty or malformed ones are rejected ([#25](https://github.com/csc301-2026-f/11-AMD-Schola/pull/25)). |
-| AMD (3 November) recommended that the Gym service collect every environment's state and send it as one batch, rather than each environment submitting state through its own callback. | `TrainingSession` steps the environment, takes one state per agent from the result and returns them together in one response. The training path does not use the `ITrainingStateSink` callback. |
+| AMD (3 November) recommended that the Gym service collect every environment's state and send it as one batch, rather than each environment submitting state through its own callback. | `TrainingSession` steps the environment, takes one state per agent from the result and returns them together in one response. The training path does not use the `ITrainingStateReceiver` callback. |
 | AMD (3 November) explained why automatic reset matters for vectorized training. | All three reset modes (same step, next step and disabled) are implemented and tested, including in scenes with several agents. |
-| AMD (3 November) said truncation limits belong to the environment developer. | Each scene decides when an episode ends through its own `IEpisodeStatus` component, and the package sets no fixed step limit. |
+| AMD (3 November) said truncation limits belong to the environment developer. | Each scene decides when an episode ends through its own `IEpisodeStatusProvider` component, and the package sets no fixed step limit. |
 | AMD (3 November) agreed that batched inference could wait. | It is still planned, and `SentisPolicy` runs one agent per call today. |
 | Our D2 review said US4 had not started, CI arrived late and some PRs were merged without review. | US4 was merged in [#20](https://github.com/csc301-2026-f/11-AMD-Schola/pull/20) and extended to several agents in [#32](https://github.com/csc301-2026-f/11-AMD-Schola/pull/32). CI runs on every PR with time limits, and every PR follows the [workflow below](#gitgithub-workflow). |
 

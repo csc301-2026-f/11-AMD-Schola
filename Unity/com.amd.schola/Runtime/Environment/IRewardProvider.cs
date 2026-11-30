@@ -6,7 +6,7 @@ namespace AMD.Schola
     /// Per-step reward hook. Called after <see cref="IAgent.Act"/> and before
     /// <see cref="IAgent.Observe"/>. The component reads scene state the same way a sensor does.
     /// </summary>
-    public interface IReward
+    public interface IRewardProvider
     {
         /// <summary>
         /// Clears per-episode reward state. Called by <see cref="ScholaEnvironment.Reset"/>

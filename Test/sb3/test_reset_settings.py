@@ -191,10 +191,98 @@ def test_conflicting_options_in_later_async_segment_do_not_reset_earlier_segment
 @pytest.mark.parametrize("asynchronous", [False, True])
 def test_invalid_options_length_fails_before_reset(make_env, asynchronous):
     env, (protocol,) = make_env([["a", "b"], ["a", "b"]], asynchronous=asynchronous)
+    env.set_options({"level": "saved"})
     with pytest.raises(ValueError, match="options.*4|4.*options"):
         env.set_options([{}])
+    protocol.send_reset_msg.assert_not_called()
+    env.reset()
+    protocol.send_reset_msg.assert_called_once_with(
+        seeds=[None, None], options=[{"level": "saved"}, {"level": "saved"}]
+    )
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize("options", [None, [None, None], [{}, None]])
+def test_none_options_normalize_to_empty_dicts(make_env, asynchronous, options):
+    env, (protocol,) = make_env([["a", "b"]], asynchronous=asynchronous)
+    env.set_options({"level": "old"})
+    env.set_options(options)
+    env.reset()
+    protocol.send_reset_msg.assert_called_once_with(seeds=[None], options=[{}])
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize(
+    "options", ["easy", 7, ({}, {}), [{}, 1], [{}, "easy"], [{}, []]]
+)
+def test_invalid_option_types_do_not_replace_pending_settings(
+    make_env, asynchronous, options
+):
+    env, (protocol,) = make_env([["a", "b"]], asynchronous=asynchronous)
+    env.set_options({"level": "saved"})
+    with pytest.raises(TypeError, match="options|Options"):
+        env.set_options(options)
+    protocol.send_reset_msg.assert_not_called()
+    env.reset()
+    protocol.send_reset_msg.assert_called_once_with(
+        seeds=[None], options=[{"level": "saved"}]
+    )
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize(
+    "values",
+    [
+        (1, "1"),
+        (1, 1.0),
+        (True, 1),
+        ({"start": [1]}, {"start": ["1"]}),
+        (np.array([1], dtype=np.int32), np.array([1], dtype=np.int64)),
+    ],
+)
+def test_shared_options_preserve_python_types(make_env, asynchronous, values):
+    env, (protocol,) = make_env([["a", "b"]], asynchronous=asynchronous)
+    env.set_options([{"level": values[0]}, {"level": values[1]}])
+    with pytest.raises(ValueError, match="same reset options"):
         env.reset()
     protocol.send_reset_msg.assert_not_called()
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+def test_matching_nested_array_options_are_forwarded_without_conversion(
+    make_env, asynchronous
+):
+    env, (protocol,) = make_env([["a", "b"]], asynchronous=asynchronous)
+    options = [
+        {"start": {"positions": [np.array([1, 2])]}, "level": 1} for _ in range(2)
+    ]
+    env.set_options(options)
+    env.reset()
+    sent = protocol.send_reset_msg.call_args.kwargs["options"][0]
+    assert type(sent["level"]) is int
+    np.testing.assert_array_equal(sent["start"]["positions"][0], [1, 2])
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+def test_custom_protocol_options_do_not_require_string_conversion(
+    make_env, asynchronous
+):
+    class TypedOption:
+        def __str__(self):
+            raise AssertionError("The adapter must leave serialization to the protocol")
+
+    env, (protocol,) = make_env([["a", "b"]], asynchronous=asynchronous)
+    # This protocol preserves Python objects rather than serializing to protobuf.
+    protocol.send_reset_msg.side_effect = None
+    protocol.send_reset_msg.return_value = (
+        [{agent: np.zeros(1, dtype=np.float32) for agent in ("a", "b")}],
+        [{agent: {} for agent in ("a", "b")}],
+    )
+    env.set_options({"payload": TypedOption()})
+    env.reset()
+    assert isinstance(
+        protocol.send_reset_msg.call_args.kwargs["options"][0]["payload"], TypedOption
+    )
 
 
 @pytest.mark.parametrize("asynchronous", [False, True])

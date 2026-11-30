@@ -154,9 +154,7 @@ namespace AMD.Schola.Tests.Training
                 Exchange(
                     server,
                     client =>
-                        client.StartGymConnectorAsync(
-                            new global::Schola.GymConnectorStartRequest()
-                        )
+                        client.StartGymConnectorAsync(new global::Schola.GymConnectorStartRequest())
                 );
 
                 var definition = Exchange(
@@ -168,7 +166,9 @@ namespace AMD.Schola.Tests.Training
                 );
                 Assert.That(definition.EnvironmentDefinitions, Has.Count.EqualTo(1));
                 Assert.That(
-                    definition.EnvironmentDefinitions[0].AgentDefinitions.ContainsKey("SingleAgent"),
+                    definition
+                        .EnvironmentDefinitions[0]
+                        .AgentDefinitions.ContainsKey("SingleAgent"),
                     Is.True
                 );
 
@@ -187,9 +187,9 @@ namespace AMD.Schola.Tests.Training
                 );
                 Assert.That(resetState.InitialState, Is.Not.Null);
                 Assert.That(
-                    resetState.InitialState.EnvironmentStates[0].AgentStates.ContainsKey(
-                        "SingleAgent"
-                    ),
+                    resetState
+                        .InitialState.EnvironmentStates[0]
+                        .AgentStates.ContainsKey("SingleAgent"),
                     Is.True
                 );
 
@@ -223,9 +223,9 @@ namespace AMD.Schola.Tests.Training
                 );
                 Assert.That(stepState.TrainingState, Is.Not.Null);
                 Assert.That(
-                    stepState.TrainingState.EnvironmentStates[0].AgentStates.ContainsKey(
-                        "SingleAgent"
-                    ),
+                    stepState
+                        .TrainingState.EnvironmentStates[0]
+                        .AgentStates.ContainsKey("SingleAgent"),
                     Is.True
                 );
 

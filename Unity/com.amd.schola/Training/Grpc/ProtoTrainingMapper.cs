@@ -12,11 +12,9 @@ namespace AMD.Schola.Training
     /// </summary>
     public static class ProtoTrainingMapper
     {
-        public static global::Schola.Space ToProtoSpace(TrainingNode[] nodes) =>
-            DecodeSpace(nodes);
+        public static global::Schola.Space ToProtoSpace(TrainingNode[] nodes) => DecodeSpace(nodes);
 
-        public static global::Schola.Point ToProtoPoint(TrainingNode[] nodes) =>
-            DecodePoint(nodes);
+        public static global::Schola.Point ToProtoPoint(TrainingNode[] nodes) => DecodePoint(nodes);
 
         public static TrainingNode[] FromProtoPoint(global::Schola.Point point)
         {
@@ -186,7 +184,10 @@ namespace AMD.Schola.Training
                         value.BoxPoint = box;
                         break;
                     case "discrete":
-                        value.DiscretePoint = new global::Schola.DiscretePoint { Value = node.value };
+                        value.DiscretePoint = new global::Schola.DiscretePoint
+                        {
+                            Value = node.value,
+                        };
                         break;
                     case "multi_binary":
                         var multi = new global::Schola.MultiBinaryPoint();
@@ -227,7 +228,12 @@ namespace AMD.Schola.Training
             {
                 case global::Schola.Point.PointOneofCase.DictPoint:
                     node.kind = "dict";
-                    foreach (var child in point.DictPoint.Values.OrderBy(x => x.Key, StringComparer.Ordinal))
+                    foreach (
+                        var child in point.DictPoint.Values.OrderBy(
+                            x => x.Key,
+                            StringComparer.Ordinal
+                        )
+                    )
                         VisitPoint(child.Value, nodes, index, child.Key, depth + 1);
                     break;
                 case global::Schola.Point.PointOneofCase.BoxPoint:

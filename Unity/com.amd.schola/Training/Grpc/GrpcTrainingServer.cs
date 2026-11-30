@@ -117,11 +117,7 @@ namespace AMD.Schola.Training
             }
         }
 
-        public void StartServer(
-            IEnvironment environment,
-            int port,
-            int requestTimeoutSeconds = 30
-        )
+        public void StartServer(IEnvironment environment, int port, int requestTimeoutSeconds = 30)
         {
             if (m_Running)
                 return;
@@ -181,10 +177,7 @@ namespace AMD.Schola.Training
             m_GrpcServer = new Server
             {
                 Services = { global::Schola.GymService.BindService(service) },
-                Ports =
-                {
-                    new ServerPort("127.0.0.1", port, ServerCredentials.Insecure),
-                },
+                Ports = { new ServerPort("127.0.0.1", port, ServerCredentials.Insecure) },
             };
             m_GrpcServer.Start();
             // Port 0 lets the OS pick; Grpc.Core exposes the bound port on the collection.
@@ -222,15 +215,16 @@ namespace AMD.Schola.Training
                 if (remaining > 0)
                     timeoutMs = Math.Min(timeoutMs, remaining);
             }
-            return WaitFor(pending, timeoutMs).ContinueWith(
-                task =>
-                {
-                    if (task.IsFaulted)
-                        throw MapException(task.Exception?.GetBaseException());
-                    return (T)task.Result;
-                },
-                TaskScheduler.Default
-            );
+            return WaitFor(pending, timeoutMs)
+                .ContinueWith(
+                    task =>
+                    {
+                        if (task.IsFaulted)
+                            throw MapException(task.Exception?.GetBaseException());
+                        return (T)task.Result;
+                    },
+                    TaskScheduler.Default
+                );
         }
 
         static async Task<object> WaitFor(Pending pending, int timeoutMs)

@@ -112,10 +112,7 @@ namespace AMD.Schola.Training
             {
                 if (envId != 0)
                     throw new RpcException(
-                        new Status(
-                            StatusCode.InvalidArgument,
-                            "Unity exposes environment 0 only"
-                        )
+                        new Status(StatusCode.InvalidArgument, "Unity exposes environment 0 only")
                     );
             }
             reset.Environments.TryGetValue(0, out var settings);
@@ -125,7 +122,11 @@ namespace AMD.Schola.Training
                 request.hasSeed = settings.HasSeed;
                 request.seed = settings.Seed;
                 request.options = settings
-                    .Options.Select(pair => new TrainingEntry { key = pair.Key, value = pair.Value })
+                    .Options.Select(pair => new TrainingEntry
+                    {
+                        key = pair.Key,
+                        value = pair.Value,
+                    })
                     .ToArray();
             }
             var response = m_Server.Session.Handle(request);
@@ -150,7 +151,10 @@ namespace AMD.Schola.Training
                 );
             }
             var updates = step.Environments[0].Updates;
-            var unknown = updates.Keys.Where(id => !m_AgentIds.Contains(id)).OrderBy(x => x).ToList();
+            var unknown = updates
+                .Keys.Where(id => !m_AgentIds.Contains(id))
+                .OrderBy(x => x)
+                .ToList();
             if (unknown.Count > 0)
                 throw new RpcException(
                     new Status(

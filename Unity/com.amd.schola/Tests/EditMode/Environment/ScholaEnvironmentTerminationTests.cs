@@ -31,9 +31,9 @@ namespace AMD.Schola.Tests.Environment
 
             Assert.That(state.Terminated, Is.False);
             Assert.That(state.Truncated, Is.False);
-            Assert.That(m_Fixture.Sink.States, Has.Count.EqualTo(1));
-            Assert.That(m_Fixture.Sink.States[0].Terminated, Is.False);
-            Assert.That(m_Fixture.Sink.States[0].Truncated, Is.False);
+            Assert.That(m_Fixture.Receiver.States, Has.Count.EqualTo(1));
+            Assert.That(m_Fixture.Receiver.States[0].Terminated, Is.False);
+            Assert.That(m_Fixture.Receiver.States[0].Truncated, Is.False);
         }
 
         [Test]
@@ -44,8 +44,8 @@ namespace AMD.Schola.Tests.Environment
             var state = m_Fixture.Environment.Step(m_Fixture.TranslateAction(0.1f));
 
             Assert.That(state.Terminated, Is.True);
-            Assert.That(m_Fixture.Sink.States, Has.Count.EqualTo(1));
-            Assert.That(m_Fixture.Sink.States[0].Terminated, Is.True);
+            Assert.That(m_Fixture.Receiver.States, Has.Count.EqualTo(1));
+            Assert.That(m_Fixture.Receiver.States[0].Terminated, Is.True);
         }
 
         [Test]
@@ -58,9 +58,9 @@ namespace AMD.Schola.Tests.Environment
 
             Assert.That(state.Truncated, Is.True, "Truncated must be independently settable");
             Assert.That(state.Terminated, Is.False, "Setting truncated must not force terminated");
-            Assert.That(m_Fixture.Sink.States, Has.Count.EqualTo(1));
-            Assert.That(m_Fixture.Sink.States[0].Truncated, Is.True);
-            Assert.That(m_Fixture.Sink.States[0].Terminated, Is.False);
+            Assert.That(m_Fixture.Receiver.States, Has.Count.EqualTo(1));
+            Assert.That(m_Fixture.Receiver.States[0].Truncated, Is.True);
+            Assert.That(m_Fixture.Receiver.States[0].Terminated, Is.False);
         }
     }
 }

@@ -29,9 +29,9 @@ namespace AMD.Schola
         [SerializeField]
         ScholaAgent m_Agent;
 
-        IReward m_Reward;
-        IEpisodeStatus m_Status;
-        ITrainingStateSink m_Sink;
+        IRewardProvider m_RewardProvider;
+        IEpisodeStatusProvider m_EpisodeStatusProvider;
+        ITrainingStateReceiver m_TrainingStateReceiver;
         readonly List<TransformSnapshot> m_PoseSnapshot = new List<TransformSnapshot>();
         bool m_Initialized;
 
@@ -40,19 +40,19 @@ namespace AMD.Schola
             m_Agent = agent;
         }
 
-        public void SetReward(IReward reward)
+        public void SetRewardProvider(IRewardProvider rewardProvider)
         {
-            m_Reward = reward;
+            m_RewardProvider = rewardProvider;
         }
 
-        public void SetEpisodeStatus(IEpisodeStatus status)
+        public void SetEpisodeStatusProvider(IEpisodeStatusProvider episodeStatusProvider)
         {
-            m_Status = status;
+            m_EpisodeStatusProvider = episodeStatusProvider;
         }
 
-        public void SetTrainingStateSink(ITrainingStateSink sink)
+        public void SetTrainingStateReceiver(ITrainingStateReceiver receiver)
         {
-            m_Sink = sink;
+            m_TrainingStateReceiver = receiver;
         }
 
         /// <summary>
@@ -87,7 +87,10 @@ namespace AMD.Schola
 
             SnapshotPoses();
             m_Initialized = true;
-            return new InteractionDefinition(m_Agent.Define(), m_Agent.DefineActionSpace());
+            return new InteractionDefinition(
+                m_Agent.DefineObservationSpace(),
+                m_Agent.DefineActionSpace()
+            );
         }
 
         public void Seed(int seed)
@@ -129,7 +132,7 @@ namespace AMD.Schola
             RestorePoses();
             NotifyEpisodeReset();
             var initial = new InitialAgentState { Observations = m_Agent.Observe() };
-            m_Sink?.SubmitInitialState(initial);
+            m_TrainingStateReceiver?.SubmitInitialState(initial);
             return initial;
         }
 
@@ -147,12 +150,12 @@ namespace AMD.Schola
 
             m_Agent.Act(action);
 
-            var reward = m_Reward != null ? m_Reward.ComputeReward() : 0f;
+            var reward = m_RewardProvider != null ? m_RewardProvider.ComputeReward() : 0f;
             var terminated = false;
             var truncated = false;
-            if (m_Status != null)
+            if (m_EpisodeStatusProvider != null)
             {
-                m_Status.GetStatus(out terminated, out truncated);
+                m_EpisodeStatusProvider.GetStatus(out terminated, out truncated);
             }
 
             var state = new AgentState
@@ -162,20 +165,20 @@ namespace AMD.Schola
                 Terminated = terminated,
                 Truncated = truncated,
             };
-            m_Sink?.SubmitState(state);
+            m_TrainingStateReceiver?.SubmitState(state);
             return state;
         }
 
         void NotifyEpisodeReset()
         {
-            if (m_Reward != null)
+            if (m_RewardProvider != null)
             {
-                m_Reward.OnEpisodeReset();
+                m_RewardProvider.OnEpisodeReset();
             }
 
-            if (m_Status != null)
+            if (m_EpisodeStatusProvider != null)
             {
-                m_Status.OnEpisodeReset();
+                m_EpisodeStatusProvider.OnEpisodeReset();
             }
         }
 
@@ -186,14 +189,14 @@ namespace AMD.Schola
                 m_Agent = GetComponentInChildren<ScholaAgent>();
             }
 
-            if (m_Reward == null)
+            if (m_RewardProvider == null)
             {
-                m_Reward = GetComponentInChildren<IReward>();
+                m_RewardProvider = GetComponentInChildren<IRewardProvider>();
             }
 
-            if (m_Status == null)
+            if (m_EpisodeStatusProvider == null)
             {
-                m_Status = GetComponentInChildren<IEpisodeStatus>();
+                m_EpisodeStatusProvider = GetComponentInChildren<IEpisodeStatusProvider>();
             }
         }
 

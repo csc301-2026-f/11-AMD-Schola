@@ -36,7 +36,7 @@ namespace AMD.Schola
         /// <summary>
         /// Builds the published observation space from attached sensors (DictSpace of sensor spaces).
         /// </summary>
-        public Space Define()
+        public Space DefineObservationSpace()
         {
             var dictSpace = new DictSpace();
             foreach (var sensor in m_Sensors)

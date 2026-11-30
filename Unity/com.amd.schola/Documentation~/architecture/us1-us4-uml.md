@@ -58,7 +58,7 @@ flowchart LR
 | Marker | Mermaid cue | Meaning |
 | --- | --- | --- |
 | implemented | Solid box, no extra stereotype | Type on `main` in Runtime, Training, Inference, or Samples |
-| placeholder | `<<placeholder>>` | Contract on `main` with no Runtime framework class (`IReward`, `IEpisodeStatus`, `ITrainingStateSink`) |
+| placeholder | `<<placeholder>>` | Contract on `main` with no Runtime framework class (`IRewardProvider`, `IEpisodeStatusProvider`, `ITrainingStateReceiver`) |
 | Unreal | `<<Unreal>>` | Comparison type only; not a Unity type |
 | optional / future | `<<optional>>` | Direct Unity `GymService`, `Training/Generated/`, or `-ScholaPort=` smoke contract — tooling only, not the shipped path |
 
@@ -100,19 +100,19 @@ flowchart TB
     agent["ScholaAgent"]
     sensors["ISensor / PositionSensor"]
     actuators["IActuator / TranslateActuator"]
-    reward["IReward placeholder"]
-    status["IEpisodeStatus placeholder"]
-    sink["ITrainingStateSink placeholder"]
+    reward["IRewardProvider placeholder"]
+    status["IEpisodeStatusProvider placeholder"]
+    receiver["ITrainingStateReceiver placeholder"]
     env --> agent
     multiEnv --> agent
     multiEnv -.-> reward
     multiEnv -.-> status
-    multiEnv -.-> sink
+    multiEnv -.-> receiver
     sensors --> agent
     agent --> actuators
     env -.-> reward
     env -.-> status
-    env -.-> sink
+    env -.-> receiver
     adapter --> env
     adapter --> multiIface
     multiEnv --> multiIface
@@ -137,7 +137,7 @@ flowchart TB
   grpcClient --- proto
 ```
 
-Shipped training entry: `schola unity train` starts `UnityGymService` (default gRPC port 8000) and a TCP client to `TrainingServer` (default port 8001). With **Run Script On Play**, entering Play Mode launches that trainer as a child process instead of using a terminal (skip with `-ScholaDisableScript`). States return in wire responses. `ITrainingStateSink` is unused by the training connector. Native Unity gRPC under `Training/Generated/` remains optional tooling. Python `GymEnv` remains one agent per env; `schola unity train` reaches one or many agents on env index `0` via SB3 `VecEnv`.
+Shipped training entry: `schola unity train` starts `UnityGymService` (default gRPC port 8000) and a TCP client to `TrainingServer` (default port 8001). With **Run Script On Play**, entering Play Mode launches that trainer as a child process instead of using a terminal (skip with `-ScholaDisableScript`). States return in wire responses. `ITrainingStateReceiver` is unused by the training connector. Native Unity gRPC under `Training/Generated/` remains optional tooling. Python `GymEnv` remains one agent per env; `schola unity train` reaches one or many agents on env index `0` via SB3 `VecEnv`.
 
 Sources: `Unity/com.amd.schola/Runtime/`, `Inference/`, `Training/`, `Training/README.md`, `Proto/GymConnector.proto`, `Resources/python/schola/unity/bridge.py`.
 
@@ -183,7 +183,7 @@ classDiagram
   class ScholaAgent {
     +Sensors IReadOnlyList~PositionSensor~
     +Actuators IReadOnlyList~TranslateActuator~
-    +Define() Space
+    +DefineObservationSpace() Space
     +DefineActionSpace() Space
     +Observe() Point
     +ValidateAction(Point)
@@ -265,7 +265,7 @@ classDiagram
 
 ### 2.3 Behavior and limits
 
-- `Define()` builds a `DictSpace` keyed by `PositionSensor.ObservationKey` (default `"position"`).
+- `DefineObservationSpace()` builds a `DictSpace` keyed by `PositionSensor.ObservationKey` (default `"position"`).
 - `Observe()` builds a matching `DictPoint` of 3-float world `BoxPoint`s.
 - `DefineActionSpace()` builds a `DictSpace` keyed by `TranslateActuator.ActionKey` (default `"translate"`). Duplicate keys warn and last-write-wins.
 - `ScholaAgent.ValidateAction(Point)` and `TranslateActuator.ValidateAction(Point)` check payload shape without moving. `ValidateAction` is on the concrete types, not on `IAgent` / `IActuator`.
@@ -273,7 +273,7 @@ classDiagram
 - `MultiBinarySpace` / `MultiBinaryPoint` mirror Gymnasium `MultiBinary(n)` (`Shape`, `List<bool> Values`). They nest under Dict and round-trip on the training wire (`shape: [n]`, `boolValues`). There is no dedicated MultiBinary sensor or actuator; default agents stay Box-only. `SentisPolicy` does not support MultiBinary.
 - Proto `MultiDiscrete` and `Text` remain unimplemented in Unity.
 - No `Space.Contains` / bound enforcement on Runtime types; training validation lives in `TrainingWire.Validate`.
-- Unity `IAgent` is Observe/Act only. It has no `Define` / `GetStatus` / `SetStatus` (those exist on Unreal `IAgent`; see [Unity vs Unreal](#7-unity-vs-unreal)). `ScholaAgent.Define` is a concrete method, not part of `IAgent`.
+- Unity `IAgent` is Observe/Act only. It has no `Define` / `GetStatus` / `SetStatus` (those exist on Unreal `IAgent`; see [Unity vs Unreal](#7-unity-vs-unreal)). `ScholaAgent.DefineObservationSpace` is a concrete method, not part of `IAgent`.
 
 Sources: `Runtime/Sensors/`, `Runtime/Actuators/`, `Runtime/Agent/`, `Runtime/Points/`, `Runtime/Spaces/`, `Training/TrainingWire.cs`.
 
@@ -281,11 +281,11 @@ Sources: `Runtime/Sensors/`, `Runtime/Actuators/`, `Runtime/Agent/`, `Runtime/Po
 
 ## 3. Episodes and environment (US3)
 
-**What to take away:** `ScholaEnvironment` owns one `ScholaAgent`. `ScholaMultiAgentEnvironment` owns many agents keyed by id and returns maps from `Initialize` / `Reset` / `Step`. `AgentState` still has no agent-id field — the dictionary key is the identity. Reward, episode status, and the training-state sink are optional; the shipped training path does not use the sink.
+**What to take away:** `ScholaEnvironment` owns one `ScholaAgent`. `ScholaMultiAgentEnvironment` owns many agents keyed by id and returns maps from `Initialize` / `Reset` / `Step`. `AgentState` still has no agent-id field — the dictionary key is the identity. Reward, episode status, and the training-state receiver are optional; the shipped training path does not use the receiver.
 
 ### 3.1 Environment types
 
-`IEnvironment.Step` takes one `Point` and returns one `AgentState` with no agent-id field. `IReward`, `IEpisodeStatus`, and `ITrainingStateSink` have no Runtime framework class; tests supply fakes. Sample `TrainingDemoTask` (`Samples~/`) implements `IReward` and `IEpisodeStatus`.
+`IEnvironment.Step` takes one `Point` and returns one `AgentState` with no agent-id field. `IRewardProvider`, `IEpisodeStatusProvider`, and `ITrainingStateReceiver` have no Runtime framework class; tests supply fakes. Sample `TrainingDemoTask` (`Samples~/`) implements `IRewardProvider` and `IEpisodeStatusProvider`.
 
 ```mermaid
 classDiagram
@@ -302,9 +302,9 @@ classDiagram
   class ScholaEnvironment {
     +DefaultAgentId SingleAgent
     +SetAgent(ScholaAgent)
-    +SetReward(IReward)
-    +SetEpisodeStatus(IEpisodeStatus)
-    +SetTrainingStateSink(ITrainingStateSink)
+    +SetRewardProvider(IRewardProvider)
+    +SetEpisodeStatusProvider(IEpisodeStatusProvider)
+    +SetTrainingStateReceiver(ITrainingStateReceiver)
   }
   class InteractionDefinition {
     +ObservationSpace Space
@@ -321,19 +321,19 @@ classDiagram
     +Observations Point
     +Info Dict~string string~
   }
-  class IReward {
+  class IRewardProvider {
     <<interface>>
     <<placeholder>>
     +OnEpisodeReset()
     +ComputeReward() float
   }
-  class IEpisodeStatus {
+  class IEpisodeStatusProvider {
     <<interface>>
     <<placeholder>>
     +OnEpisodeReset()
     +GetStatus(out terminated out truncated)
   }
-  class ITrainingStateSink {
+  class ITrainingStateReceiver {
     <<interface>>
     <<placeholder>>
     +SubmitState(AgentState)
@@ -348,16 +348,16 @@ classDiagram
   ScholaEnvironment ..> InteractionDefinition : Initialize
   ScholaEnvironment ..> AgentState : Step
   ScholaEnvironment ..> InitialAgentState : Reset
-  ScholaEnvironment ..> IReward : optional
-  ScholaEnvironment ..> IEpisodeStatus : optional
-  ScholaEnvironment ..> ITrainingStateSink : optional unused by TrainingSession
+  ScholaEnvironment ..> IRewardProvider : optional
+  ScholaEnvironment ..> IEpisodeStatusProvider : optional
+  ScholaEnvironment ..> ITrainingStateReceiver : optional unused by TrainingSession
 ```
 
 `IEnvironment` mirrors Unreal `ISingleAgentScholaEnvironment` with C# return values instead of out-params.
 
 ### 3.2 Step flow
 
-Order inside `Step`: Act (which validates first) → reward → status → Observe → optional sink. The environment does **not** auto-reset; `TrainingSession` may reset around this call.
+Order inside `Step`: Act (which validates first) → reward → status → Observe → optional receiver. The environment does **not** auto-reset; `TrainingSession` may reset around this call.
 
 ```mermaid
 sequenceDiagram
@@ -365,10 +365,10 @@ sequenceDiagram
   participant Env as ScholaEnvironment
   participant Agent as ScholaAgent
   participant Actuator as TranslateActuator
-  participant Reward as IReward
-  participant Status as IEpisodeStatus
+  participant Reward as IRewardProvider
+  participant Status as IEpisodeStatusProvider
   participant Sensor as PositionSensor
-  participant Sink as ITrainingStateSink
+  participant Receiver as ITrainingStateReceiver
 
   Caller ->> Env: Step with DictPoint action
   Env ->> Agent: Act
@@ -378,13 +378,13 @@ sequenceDiagram
   Agent ->> Actuator: TakeAction BoxPoint
   Actuator ->> Actuator: apply position delta
 
-  alt IReward bound
+  alt IRewardProvider bound
     Env ->> Reward: ComputeReward
   else unbound
     Env ->> Env: reward equals 0
   end
 
-  alt IEpisodeStatus bound
+  alt IEpisodeStatusProvider bound
     Env ->> Status: GetStatus
   else unbound
     Env ->> Env: both flags false
@@ -395,8 +395,8 @@ sequenceDiagram
   Sensor -->> Agent: BoxPoint xyz
   Agent -->> Env: DictPoint
 
-  opt ITrainingStateSink bound
-    Env ->> Sink: SubmitState
+  opt ITrainingStateReceiver bound
+    Env ->> Receiver: SubmitState
   end
 
   Env -->> Caller: AgentState
@@ -408,32 +408,32 @@ sequenceDiagram
 sequenceDiagram
   actor Caller
   participant Env as ScholaEnvironment
-  participant Reward as IReward
-  participant Status as IEpisodeStatus
+  participant Reward as IRewardProvider
+  participant Status as IEpisodeStatusProvider
   participant Agent as ScholaAgent
-  participant Sink as ITrainingStateSink
+  participant Receiver as ITrainingStateReceiver
 
   Caller ->> Env: Reset
   Env ->> Env: RestorePoses
-  opt IReward bound
+  opt IRewardProvider bound
     Env ->> Reward: OnEpisodeReset
   end
-  opt IEpisodeStatus bound
+  opt IEpisodeStatusProvider bound
     Env ->> Status: OnEpisodeReset
   end
   Env ->> Agent: Observe
-  opt ITrainingStateSink bound
-    Env ->> Sink: SubmitInitialState
+  opt ITrainingStateReceiver bound
+    Env ->> Receiver: SubmitInitialState
   end
   Env -->> Caller: InitialAgentState
 ```
 
 ### 3.4 Single-agent behavior details
 
-- `Initialize()` inits sensors/actuators, snapshots local poses of the agent hierarchy plus configured actuator transforms, and returns `InteractionDefinition(agent.Define(), agent.DefineActionSpace())`.
+- `Initialize()` inits sensors/actuators, snapshots local poses of the agent hierarchy plus configured actuator transforms, and returns `InteractionDefinition(agent.DefineObservationSpace(), agent.DefineActionSpace())`.
 - `Reset()` calls `Initialize()` if not yet initialized, restores the snapshot, calls `OnEpisodeReset` on reward/status, observes, and returns `InitialAgentState` (obs + info only). No reward or done flags on reset.
 - `Seed` and `SetOptions` are no-ops. `AgentState.Info` is allocated empty and never populated.
-- Reward and status may be assigned in the inspector (`GetComponentInChildren`) or via setters. The sink is **not** auto-resolved; it must be `SetTrainingStateSink`. The shipped training connector does not set or use the sink. Singular sink methods: `SubmitState` / `SubmitInitialState`.
+- Reward and status may be assigned in the inspector (`GetComponentInChildren`) or via setters. The receiver is **not** auto-resolved; it must be `SetTrainingStateReceiver`. The shipped training connector does not set or use the receiver. Singular receiver methods: `SubmitState` / `SubmitInitialState`.
 
 ### 3.5 Multi-agent environment
 
@@ -453,7 +453,7 @@ classDiagram
   }
   class ScholaMultiAgentEnvironment {
     +SetAgents(pairs)
-    +SetTrainingStateSink(ITrainingStateSink)
+    +SetTrainingStateReceiver(ITrainingStateReceiver)
   }
   class SingleAgentEnvironmentAdapter {
     +SingleAgentEnvironmentAdapter(IEnvironment)
@@ -465,15 +465,15 @@ classDiagram
     +DefaultAgentId SingleAgent
   }
   class ScholaAgent
-  class IReward {
+  class IRewardProvider {
     <<interface>>
     <<placeholder>>
   }
-  class IEpisodeStatus {
+  class IEpisodeStatusProvider {
     <<interface>>
     <<placeholder>>
   }
-  class ITrainingStateSink {
+  class ITrainingStateReceiver {
     <<interface>>
     <<placeholder>>
     +SubmitStates(map)
@@ -485,9 +485,9 @@ classDiagram
   SingleAgentEnvironmentAdapter --> IEnvironment : wraps under SingleAgent
   ScholaEnvironment ..|> IEnvironment
   ScholaMultiAgentEnvironment "1" *-- "*" ScholaAgent : id key
-  ScholaMultiAgentEnvironment ..> IReward : per agent optional
-  ScholaMultiAgentEnvironment ..> IEpisodeStatus : per agent optional
-  ScholaMultiAgentEnvironment ..> ITrainingStateSink : optional unused by TrainingSession
+  ScholaMultiAgentEnvironment ..> IRewardProvider : per agent optional
+  ScholaMultiAgentEnvironment ..> IEpisodeStatusProvider : per agent optional
+  ScholaMultiAgentEnvironment ..> ITrainingStateReceiver : optional unused by TrainingSession
 ```
 
 Multi-agent `Step` validates every live action before any agent moves. One bad, missing, unknown, or null action leaves every agent unmoved.
@@ -497,9 +497,9 @@ sequenceDiagram
   actor Caller
   participant Env as ScholaMultiAgentEnvironment
   participant Agent as ScholaAgent
-  participant Reward as IReward
-  participant Status as IEpisodeStatus
-  participant Sink as ITrainingStateSink
+  participant Reward as IRewardProvider
+  participant Status as IEpisodeStatusProvider
+  participant Receiver as ITrainingStateReceiver
 
   Caller ->> Env: Step map of actions by agent id
   Env ->> Env: ValidateActions
@@ -519,8 +519,8 @@ sequenceDiagram
       Env ->> Agent: Observe
     end
   end
-  opt ITrainingStateSink bound
-    Env ->> Sink: SubmitStates
+  opt ITrainingStateReceiver bound
+    Env ->> Receiver: SubmitStates
   end
   Env -->> Caller: map of AgentState by agent id
 ```
@@ -579,7 +579,7 @@ Roles:
 3. **`TrainingWire`** — Version 2 JSON encode/decode/validate, with per-agent definition, action and state lists. Kinds: `"dict"` | `"box"` | `"discrete"` | `"multi_binary"` (`shape: [n]`, point `boolValues`).
 4. **`schola.unity.bridge`** — Hosts `GymService` gRPC (default port 8000); maps proto ↔ TCP JSON using the agent ids Unity declared.
 
-Python `UpdateState` still carries `Reset` or `Step`. The bridge maps those to Unity `reset` / `step`. Auto-reset is a `TrainingSession` concern; environments do not auto-reset. States return in the JSON response; `ITrainingStateSink` is unused.
+Python `UpdateState` still carries `Reset` or `Step`. The bridge maps those to Unity `reset` / `step`. Auto-reset is a `TrainingSession` concern; environments do not auto-reset. States return in the JSON response; `ITrainingStateReceiver` is unused.
 
 Proto RPCs still used by trainers: `StartGymConnector`, `RequestTrainingDefinition`, `UpdateState`.
 
@@ -801,7 +801,7 @@ No competitive/cooperative configs exist in Unity.
 Current tree is the authority. Context only:
 
 1. **`origin/US4`** — native gRPC spike: generated proto C# plus `GymStartupServer` implementing `StartGymConnector` only. Step/reset unimplemented.
-2. **PR #17 / revert PR #18** — early TCP + JSON bridge was reverted, then restored and completed as the shipped `TrainingServer` / `TrainingSession` / `TrainingWire` + `schola.unity.bridge` path. `TrainingSession` speaks `IMultiAgentEnvironment` (wrapping single-agent envs through `SingleAgentEnvironmentAdapter`) and does not implement `ITrainingStateSink`.
+2. **PR #17 / revert PR #18** — early TCP + JSON bridge was reverted, then restored and completed as the shipped `TrainingServer` / `TrainingSession` / `TrainingWire` + `schola.unity.bridge` path. `TrainingSession` speaks `IMultiAgentEnvironment` (wrapping single-agent envs through `SingleAgentEnvironmentAdapter`) and does not implement `ITrainingStateReceiver`.
 
 Sources: `Proto/GymConnector.proto`, `Proto/State.proto`, `Proto/Definitions.proto`, `Proto/StateUpdates.proto`, `Training/README.md`, `Training/TrainingServer.cs`, `TrainingSession.cs`, `TrainingWire.cs`, `Resources/python/schola/unity/bridge.py`, `Resources/python/schola/gym/env.py`.
 
@@ -809,7 +809,7 @@ Sources: `Proto/GymConnector.proto`, `Proto/State.proto`, `Proto/Definitions.pro
 
 ## 5. Local inference (US5)
 
-**What to take away:** Load an ONNX model in Unity and drive agents without Python. Same Observe/Act path as training; no reward, terminated/truncated, reset, or training sink.
+**What to take away:** Load an ONNX model in Unity and drive agents without Python. Same Observe/Act path as training; no reward, terminated/truncated, reset, or training state receiver.
 
 ### 5.1 Components
 
@@ -880,7 +880,7 @@ sequenceDiagram
     Stepper ->> Agent: Act
   end
   Stepper -->> Runner: success or fail
-  Note over Stepper,Policy: No reward, episode flags, Reset, or sink. Agents by list index.
+  Note over Stepper,Policy: No reward, episode flags, Reset, or receiver. Agents by list index.
 ```
 
 Sources: `Inference/PolicyRunner.cs`, `Inference/SentisPolicy.cs`, `Runtime/Steppers/SimpleStepper.cs`, `Runtime/Steppers/StepperRunner.cs`, `Runtime/Policies/IPolicy.cs`.
@@ -895,7 +895,7 @@ Both loops share `IAgent.Observe` / `IAgent.Act`. Only the environment/training 
 | --- | --- | --- |
 | Entry | `TrainingServer` / `TrainingSession` or direct `ScholaEnvironment` | `PolicyRunner` / `StepperRunner` |
 | Action source | Python trainer via bridge | `SentisPolicy.Think` |
-| Reward / terminated / truncated | Yes, via optional `IReward` / `IEpisodeStatus` | No |
+| Reward / terminated / truncated | Yes, via optional `IRewardProvider` / `IEpisodeStatusProvider` | No |
 | Reset | Env `Reset` (single or multi); autoreset in `TrainingSession` | No |
 | Agent identity | Unity-declared agent ids (adapter injects `"SingleAgent"`) | List index |
 | Multi-agent | `ScholaMultiAgentEnvironment` on the training path | Inference-only many agents, one policy |
@@ -948,13 +948,13 @@ classDiagram
     +Step() AgentStateMap
   }
 
-  class UnityIReward {
+  class UnityIRewardProvider {
     <<placeholder>>
   }
-  class UnityIEpisodeStatus {
+  class UnityIEpisodeStatusProvider {
     <<placeholder>>
   }
-  class UnityITrainingStateSink {
+  class UnityITrainingStateReceiver {
     <<placeholder>>
   }
   class URPCGymConnector {
@@ -979,16 +979,16 @@ classDiagram
   TrainingServer ..> UnityIMultiAgentEnvironment
   TrainingServer --> LaunchableScript : Run Script On Play
   schola_unity_bridge ..> TrainingServer : bridge
-  UnityIEnvironment ..> UnityIReward
-  UnityIEnvironment ..> UnityIEpisodeStatus
-  UnityIMultiAgentEnvironment ..> UnityIReward
-  UnityIMultiAgentEnvironment ..> UnityIEpisodeStatus
+  UnityIEnvironment ..> UnityIRewardProvider
+  UnityIEnvironment ..> UnityIEpisodeStatusProvider
+  UnityIMultiAgentEnvironment ..> UnityIRewardProvider
+  UnityIMultiAgentEnvironment ..> UnityIEpisodeStatusProvider
 ```
 
 Differences that matter for Unity training:
 
-- Unreal `IAgent` also has `Define`, `GetStatus`, `SetStatus`. Unity `IAgent` is Observe/Act only; `ScholaAgent.Define` is concrete.
-- Unreal environments fill `FAgentState.Reward` / `bTerminated` / `bTruncated` inside `Step`. They have no `IReward` / `IEpisodeStatus`.
+- Unreal `IAgent` also has `Define`, `GetStatus`, `SetStatus`. Unity `IAgent` is Observe/Act only; `ScholaAgent.DefineObservationSpace` is concrete.
+- Unreal environments fill `FAgentState.Reward` / `bTerminated` / `bTruncated` inside `Step`. They have no `IRewardProvider` / `IEpisodeStatusProvider`.
 - Unity `IMultiAgentEnvironment` matches Unreal `IMultiAgentScholaEnvironment`: maps keyed by agent id, with reward and episode flags filled per agent inside `Step`. `TrainingSession` drives that multi-agent interface; a single-agent environment is wrapped by `SingleAgentEnvironmentAdapter`.
 - Unreal hosts `GymService` via `URPCGymConnector` / `UCommunicationManager`. Unity hosts TCP JSON; Python `schola.unity.bridge` hosts `GymService`.
 - Unreal **Run Script On Play** on `URPCGymConnector` ↔ Unity on `TrainingServer`: both can launch the trainer on Play and stop it when the session ends. Unity still does not host `GymService` in-process.
@@ -1013,11 +1013,11 @@ Sources: `Source/Schola/Public/Agent/AgentInterface.h`, `Source/ScholaTraining/P
 | `MultiBinarySpace` | US1–US4 | implemented | `Shape` = Gymnasium `MultiBinary(n)`; wire kind `multi_binary` |
 | `IEnvironment` | US3 | implemented | Mirrors Unreal `ISingleAgentScholaEnvironment` |
 | `ScholaEnvironment` | US3 | implemented | One `ScholaAgent`; `Seed` / `SetOptions` no-ops |
-| `IReward` | US3 | placeholder | No Runtime class; test fakes; sample `TrainingDemoTask` |
-| `IEpisodeStatus` | US3 | placeholder | Independent terminated / truncated; sample `TrainingDemoTask` |
+| `IRewardProvider` | US3 | placeholder | No Runtime class; test fakes; sample `TrainingDemoTask` |
+| `IEpisodeStatusProvider` | US3 | placeholder | Independent terminated / truncated; sample `TrainingDemoTask` |
 | `AgentState` / `InitialAgentState` | US3 | implemented | Hand-written proto mirrors; no agent-id field |
 | `InteractionDefinition` | US3 | implemented | ObservationSpace + ActionSpace |
-| `ITrainingStateSink` | US4 | placeholder | Singular submit plus `SubmitStates` / `SubmitInitialStates` for agent-id maps; unused by the training connector |
+| `ITrainingStateReceiver` | US4 | placeholder | Singular submit plus `SubmitStates` / `SubmitInitialStates` for agent-id maps; unused by the training connector |
 | `TrainingServer` | US4 | implemented | Loopback TCP; one request per `Update`; optional Run Script On Play |
 | `TrainingScriptSettings` | US4 | implemented | Script type, Python env, builtin/custom args; builds `LaunchableScript` |
 | `BuiltinTrainingSettings` | US4 | implemented | Timesteps, seed, checkpoint, ONNX export for builtin `schola … unity train` |

@@ -9,7 +9,7 @@ namespace AMD.Schola.Tests.Environment
 {
     /// <summary>
     /// Shared EditMode harness: environment GameObject with a child agent that has
-    /// PositionSensor, scripted reward/status, an in-memory sink, and a TranslateActuator
+    /// PositionSensor, scripted reward/status, an in-memory training-state receiver, and a TranslateActuator
     /// that may sit on the agent, a sibling, or a parent.
     /// Fakes are nested types so Unity can AddComponent them from this Editor test assembly.
     /// </summary>
@@ -31,9 +31,9 @@ namespace AMD.Schola.Tests.Environment
         }
 
         /// <summary>
-        /// Test-only <see cref="IReward"/> that returns a scripted scalar.
+        /// Test-only <see cref="IRewardProvider"/> that returns a scripted scalar.
         /// </summary>
-        public sealed class ScriptedReward : MonoBehaviour, IReward
+        public sealed class ScriptedReward : MonoBehaviour, IRewardProvider
         {
             public float Reward;
 
@@ -46,9 +46,9 @@ namespace AMD.Schola.Tests.Environment
         }
 
         /// <summary>
-        /// Test-only <see cref="IEpisodeStatus"/> that reports scripted terminated/truncated flags.
+        /// Test-only <see cref="IEpisodeStatusProvider"/> that reports scripted terminated/truncated flags.
         /// </summary>
-        public sealed class ScriptedEpisodeStatus : MonoBehaviour, IEpisodeStatus
+        public sealed class ScriptedEpisodeStatus : MonoBehaviour, IEpisodeStatusProvider
         {
             public bool Terminated;
             public bool Truncated;
@@ -67,10 +67,10 @@ namespace AMD.Schola.Tests.Environment
         }
 
         /// <summary>
-        /// Test-only <see cref="IEpisodeStatus"/> that truncates after <see cref="MaxSteps"/>
+        /// Test-only <see cref="IEpisodeStatusProvider"/> that truncates after <see cref="MaxSteps"/>
         /// steps in the current episode. Relies on <see cref="OnEpisodeReset"/> to clear its counter.
         /// </summary>
-        public sealed class TruncateAfterNStepsStatus : MonoBehaviour, IEpisodeStatus
+        public sealed class TruncateAfterNStepsStatus : MonoBehaviour, IEpisodeStatusProvider
         {
             public int MaxSteps = 2;
             int m_StepCount;
@@ -89,9 +89,9 @@ namespace AMD.Schola.Tests.Environment
         }
 
         /// <summary>
-        /// Test-only in-memory <see cref="ITrainingStateSink"/>. US4 placeholder stand-in for Python.
+        /// Test-only in-memory <see cref="ITrainingStateReceiver"/>. US4 placeholder stand-in for Python.
         /// </summary>
-        public sealed class InMemoryTrainingStateSink : ITrainingStateSink
+        public sealed class InMemoryTrainingStateReceiver : ITrainingStateReceiver
         {
             public List<AgentState> States { get; } = new List<AgentState>();
 
@@ -133,7 +133,7 @@ namespace AMD.Schola.Tests.Environment
         public TranslateActuator Actuator { get; private set; }
         public ScriptedReward Reward { get; private set; }
         public ScriptedEpisodeStatus Status { get; private set; }
-        public InMemoryTrainingStateSink Sink { get; private set; }
+        public InMemoryTrainingStateReceiver Receiver { get; private set; }
 
         public static ScholaEnvironmentTestFixture Create(
             ActuatorPlacement actuatorPlacement = ActuatorPlacement.OnAgent
@@ -181,11 +181,11 @@ namespace AMD.Schola.Tests.Environment
             fixture.Agent.SetSensors(new[] { fixture.Sensor });
             fixture.Agent.SetActuators(new[] { fixture.Actuator });
 
-            fixture.Sink = new InMemoryTrainingStateSink();
+            fixture.Receiver = new InMemoryTrainingStateReceiver();
             fixture.Environment.SetAgent(fixture.Agent);
-            fixture.Environment.SetReward(fixture.Reward);
-            fixture.Environment.SetEpisodeStatus(fixture.Status);
-            fixture.Environment.SetTrainingStateSink(fixture.Sink);
+            fixture.Environment.SetRewardProvider(fixture.Reward);
+            fixture.Environment.SetEpisodeStatusProvider(fixture.Status);
+            fixture.Environment.SetTrainingStateReceiver(fixture.Receiver);
 
             fixture.Environment.Initialize();
             return fixture;

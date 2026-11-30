@@ -92,7 +92,10 @@ namespace AMD.Schola
             }
 
             var first = (ScholaAgent)agents[0];
-            var definition = new InteractionDefinition(first.Define(), first.DefineActionSpace());
+            var definition = new InteractionDefinition(
+                first.DefineObservationSpace(),
+                first.DefineActionSpace()
+            );
 
             var policy = new SentisPolicy(m_Model, m_Backend);
             if (!policy.Init(definition))

@@ -6,7 +6,7 @@ namespace AMD.Schola
     /// Per-step episode-end hook. Called after act/reward and before observe.
     /// <c>terminated</c> and <c>truncated</c> are independent, matching proto/Python.
     /// </summary>
-    public interface IEpisodeStatus
+    public interface IEpisodeStatusProvider
     {
         /// <summary>
         /// Clears per-episode status state (step counters, latched flags). Called by

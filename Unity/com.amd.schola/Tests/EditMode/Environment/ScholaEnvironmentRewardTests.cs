@@ -6,7 +6,7 @@ using NUnit.Framework;
 namespace AMD.Schola.Tests.Environment
 {
     /// <summary>
-    /// US3 reward tests. Scripted IReward values must appear on AgentState and the training-state sink.
+    /// US3 reward tests. Scripted IRewardProvider values must appear on AgentState and the training-state receiver.
     /// </summary>
     public sealed class ScholaEnvironmentRewardTests
     {
@@ -36,14 +36,14 @@ namespace AMD.Schola.Tests.Environment
         }
 
         [Test]
-        public void Step_ScriptedReward_IsSubmittedToTrainingStateSink()
+        public void Step_ScriptedReward_IsSubmittedToTrainingStateReceiver()
         {
             m_Fixture.Reward.Reward = 1.5f;
 
             m_Fixture.Environment.Step(m_Fixture.TranslateAction(0.1f));
 
-            Assert.That(m_Fixture.Sink.States, Has.Count.EqualTo(1));
-            Assert.That(m_Fixture.Sink.States[0].Reward, Is.EqualTo(1.5f));
+            Assert.That(m_Fixture.Receiver.States, Has.Count.EqualTo(1));
+            Assert.That(m_Fixture.Receiver.States[0].Reward, Is.EqualTo(1.5f));
         }
 
         [Test]
@@ -61,9 +61,9 @@ namespace AMD.Schola.Tests.Environment
                 Is.EqualTo(0.25f),
                 "Second step must not bleed the first reward"
             );
-            Assert.That(m_Fixture.Sink.States, Has.Count.EqualTo(2));
-            Assert.That(m_Fixture.Sink.States[0].Reward, Is.EqualTo(1.5f));
-            Assert.That(m_Fixture.Sink.States[1].Reward, Is.EqualTo(0.25f));
+            Assert.That(m_Fixture.Receiver.States, Has.Count.EqualTo(2));
+            Assert.That(m_Fixture.Receiver.States[0].Reward, Is.EqualTo(1.5f));
+            Assert.That(m_Fixture.Receiver.States[1].Reward, Is.EqualTo(0.25f));
         }
     }
 }

@@ -17,7 +17,7 @@ namespace AMD.Schola.Tests.Agent
         const string VelocityProxyKey = "position_b";
 
         [Test]
-        public void DefineAndObserve_UseStableDictKeys_AndNestedValuesUpdate()
+        public void DefineObservationSpaceAndObserve_UseStableDictKeys_AndNestedValuesUpdate()
         {
             var agentGo = new GameObject("ScholaAgent");
             var sensorAGo = new GameObject("SensorA");
@@ -38,21 +38,21 @@ namespace AMD.Schola.Tests.Agent
                 sensorA.InitSensor();
                 sensorB.InitSensor();
 
-                var defined = agent.Define() as DictSpace;
+                var defined = agent.DefineObservationSpace() as DictSpace;
                 Assert.That(
                     defined,
                     Is.Not.Null,
-                    "Define must return a DictSpace for multi-sensor agents"
+                    "DefineObservationSpace must return a DictSpace for multi-sensor agents"
                 );
                 Assert.That(
                     defined.Spaces.ContainsKey(PositionKey),
                     Is.True,
-                    "Define must include stable key for sensor A"
+                    "DefineObservationSpace must include stable key for sensor A"
                 );
                 Assert.That(
                     defined.Spaces.ContainsKey(VelocityProxyKey),
                     Is.True,
-                    "Define must include stable key for sensor B"
+                    "DefineObservationSpace must include stable key for sensor B"
                 );
                 Assert.That(defined.Spaces[PositionKey], Is.TypeOf<BoxSpace>());
                 Assert.That(defined.Spaces[VelocityProxyKey], Is.TypeOf<BoxSpace>());
@@ -65,7 +65,7 @@ namespace AMD.Schola.Tests.Agent
                 Assert.That(
                     obsA.Points.Keys,
                     Is.EquivalentTo(new[] { PositionKey, VelocityProxyKey }),
-                    "Observe keys must match Define keys"
+                    "Observe keys must match DefineObservationSpace keys"
                 );
 
                 var nestedA = obsA.Points[PositionKey] as BoxPoint;

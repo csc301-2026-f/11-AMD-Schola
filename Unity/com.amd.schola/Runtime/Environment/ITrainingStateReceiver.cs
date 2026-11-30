@@ -10,7 +10,7 @@ namespace AMD.Schola
     /// A Gym connector will implement this (or replace the call site) and serialize to
     /// <c>GymService.UpdateState</c>.
     /// </summary>
-    public interface ITrainingStateSink
+    public interface ITrainingStateReceiver
     {
         void SubmitState(AgentState state);
 

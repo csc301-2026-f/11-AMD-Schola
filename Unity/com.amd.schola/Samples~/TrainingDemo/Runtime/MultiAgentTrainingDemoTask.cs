@@ -16,7 +16,10 @@ namespace AMD.Schola.Samples.TrainingDemo
     /// after the same number of steps. Finishing together is what lets
     /// <c>schola unity train</c> use one shared policy for the team.
     /// </remarks>
-    public sealed class MultiAgentTrainingDemoTask : MonoBehaviour, IReward, IEpisodeStatus
+    public sealed class MultiAgentTrainingDemoTask
+        : MonoBehaviour,
+            IRewardProvider,
+            IEpisodeStatusProvider
     {
         [SerializeField]
         Transform m_Agent;

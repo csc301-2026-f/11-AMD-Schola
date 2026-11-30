@@ -32,7 +32,7 @@ namespace AMD.Schola.Tests.Training
                 EditorApplication.delayCall += Run;
         }
 
-        sealed class Episode : MonoBehaviour, IReward, IEpisodeStatus
+        sealed class Episode : MonoBehaviour, IRewardProvider, IEpisodeStatusProvider
         {
             public Transform Agent;
             public Episode[] Team = Array.Empty<Episode>();
@@ -105,8 +105,8 @@ namespace AMD.Schola.Tests.Training
             episode.Team = new[] { episode };
             var environment = root.AddComponent<ScholaEnvironment>();
             environment.SetAgent(agent);
-            environment.SetReward(episode);
-            environment.SetEpisodeStatus(episode);
+            environment.SetRewardProvider(episode);
+            environment.SetEpisodeStatusProvider(episode);
             server.StartServer(environment, port);
         }
 

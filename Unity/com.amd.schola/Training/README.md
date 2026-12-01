@@ -2,8 +2,8 @@
 
 This folder contains the Unity-side training connection. `TrainingServer` runs a
 loopback TCP endpoint and dispatches requests to `TrainingSession` on Unity's main
-thread. The session speaks `IMultiAgentEnvironment` (a single-agent
-`ScholaEnvironment` is wrapped under the id `SingleAgent`). The packaged Python
+thread. The session speaks `IScholaEnvironment`, where a lone agent with no id
+is called `SingleAgent`. The packaged Python
 adapter exposes Schola's existing gRPC `GymService` and translates messages using
 `TrainingWire`'s versioned JSON format (version 2 keys every agent by id).
 

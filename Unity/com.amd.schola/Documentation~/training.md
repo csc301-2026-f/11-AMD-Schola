@@ -54,13 +54,13 @@ without changing the setting.
 ## Connect an existing scene
 
 1. Configure each `ScholaAgent` with sensors and actuators (US1/US2).
-2. Assign the agent to a `ScholaEnvironment` (US3), or assign several agents to a
-   `ScholaMultiAgentEnvironment`. Provide `IReward` and `IEpisodeStatus` on each
-   agent (or under that agent). Without them rewards remain zero and that agent
-   never finishes.
+2. Add a `ScholaEnvironment` (US3) and put the agent under its GameObject, or
+   assign the agent in its **Agents** list. Provide `IReward` and
+   `IEpisodeStatus` on the agent (or under that agent). With a single agent they
+   may also sit on the environment's GameObject. Without them rewards remain
+   zero and that agent never finishes.
 3. Add **Schola > Training Server** to the environment GameObject, or assign its
-   Environment / Multi Agent Environment field explicitly. Default Port is
-   **8001**.
+   **Environment** field explicitly. Default Port is **8001**.
 4. For PPO with `TranslateActuator`, set **Max Displacement** above zero, e.g.
    **0.1**. This publishes and enforces per-axis finite bounds. Zero retains the
    existing unbounded action behavior, which the PPO convenience command rejects.
@@ -115,8 +115,9 @@ not implement it.
 ## Scope and lifecycle
 
 - One environment, ID **0**, per endpoint. The environment may declare one or
-  many agents. A single-agent `ScholaEnvironment` is presented under the id
-  **SingleAgent**. A `ScholaMultiAgentEnvironment` uses the ids you assign.
+  many agents. A lone agent with no id is presented under the id
+  **SingleAgent**. With several agents, an agent with no id uses its
+  GameObject name.
   Run independent Unity instances/ports for independent endpoints. In-process
   vector environments are outside this implementation.
 - Supported values/spaces: **Dict**, **Box** with FLOAT32, **Discrete**, and
@@ -128,17 +129,17 @@ not implement it.
   is required before the first step and after an operation fails. Disconnecting
   and reconnecting preserves the original snapshot while requiring a fresh reset.
 - The environment is complete only when **every** agent has reported terminated
-  or truncated. Until then a finished agent may be omitted from the action map
-  and keeps its terminal state. If an action is sent for that agent, it is
-  stepped again. Matches Unreal's gym connector.
+  or truncated. Until then a finished agent may be omitted from the action map.
+  `TrainingSession` then leaves it unstepped and reports its terminal state
+  again. If an action is sent for that agent, it is stepped again. Matches
+  Unreal's gym connector.
 - **SAME_STEP** (SB3 default): when every agent is done, return final states and
   separate reset observations for every agent in the same response.
   **NEXT_STEP**: the next step ignores its actions and returns the reset state
   for every agent with zero reward and cleared flags. **DISABLED**: reject
   further steps after episode end until explicit reset.
 - Reset seeds/options are forwarded to `Seed`/`SetOptions`. The current
-  `ScholaEnvironment` and `ScholaMultiAgentEnvironment` implement those as
-  no-ops; randomized seeded resets require environment support. The Python seed
+  `ScholaEnvironment` implements those as no-ops; randomized seeded resets require environment support. The Python seed
   still configures PPO.
   SB3 exposes one slot per agent, but resets belong to environments. The sync
   and async SB3 adapters use each environment's first agent-slot seed for that
@@ -162,12 +163,13 @@ not implement it.
 
 ## Multi-agent training
 
-1. Add a `ScholaMultiAgentEnvironment` and register each `ScholaAgent` under a
-   stable string id. Put `IReward` and `IEpisodeStatus` on each agent (or under
-   that agent, but not under a nested agent). An agent with no episode status
-   never finishes, so the environment never ends.
+1. Add a `ScholaEnvironment` and put each `ScholaAgent` under its GameObject,
+   or list them in its **Agents** field with a stable string id each. An agent
+   with no id uses its GameObject name. Put `IReward` and `IEpisodeStatus` on
+   each agent (or under that agent, but not under a nested agent). Hooks on the
+   environment's own GameObject are ignored once there are several agents. An
+   agent with no episode status never finishes, so the environment never ends.
 2. Add **Schola > Training Server** to the same GameObject, or assign its
-   **Multi Agent Environment** field. Do not also assign the single-agent
    **Environment** field.
 3. For `schola unity train` (SB3), every agent must share the same observation
    and action spaces, and every agent must finish an episode on the same step.

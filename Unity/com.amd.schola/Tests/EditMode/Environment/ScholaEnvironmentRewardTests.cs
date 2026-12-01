@@ -6,7 +6,7 @@ using NUnit.Framework;
 namespace AMD.Schola.Tests.Environment
 {
     /// <summary>
-    /// US3 reward tests. Scripted IReward values must appear on AgentState and the training-state sink.
+    /// US3 reward tests. Scripted IReward values must appear on the returned AgentState.
     /// </summary>
     public sealed class ScholaEnvironmentRewardTests
     {
@@ -29,31 +29,33 @@ namespace AMD.Schola.Tests.Environment
         {
             m_Fixture.Reward.Reward = 1.5f;
 
-            var state = m_Fixture.Environment.Step(m_Fixture.TranslateAction(0.1f));
+            var state = m_Fixture.Step(m_Fixture.TranslateAction(0.1f));
 
             Assert.That(state, Is.Not.Null);
             Assert.That(state.Reward, Is.EqualTo(1.5f));
         }
 
         [Test]
-        public void Step_ScriptedReward_IsSubmittedToTrainingStateSink()
+        public void Step_RewardOnEnvironmentObject_IsUsedForALoneAgent()
         {
-            m_Fixture.Reward.Reward = 1.5f;
+            UnityEngine.Object.DestroyImmediate(m_Fixture.Reward);
+            var reward =
+                m_Fixture.EnvGo.AddComponent<ScholaEnvironmentTestFixture.ScriptedReward>();
+            reward.Reward = 2f;
 
-            m_Fixture.Environment.Step(m_Fixture.TranslateAction(0.1f));
+            var state = m_Fixture.Step(m_Fixture.TranslateAction(0.1f));
 
-            Assert.That(m_Fixture.Sink.States, Has.Count.EqualTo(1));
-            Assert.That(m_Fixture.Sink.States[0].Reward, Is.EqualTo(1.5f));
+            Assert.That(state.Reward, Is.EqualTo(2f));
         }
 
         [Test]
         public void Step_TwoRewards_StayAssociatedWithCorrectSteps()
         {
             m_Fixture.Reward.Reward = 1.5f;
-            var first = m_Fixture.Environment.Step(m_Fixture.TranslateAction(0.1f));
+            var first = m_Fixture.Step(m_Fixture.TranslateAction(0.1f));
 
             m_Fixture.Reward.Reward = 0.25f;
-            var second = m_Fixture.Environment.Step(m_Fixture.TranslateAction(0.1f));
+            var second = m_Fixture.Step(m_Fixture.TranslateAction(0.1f));
 
             Assert.That(first.Reward, Is.EqualTo(1.5f), "First step must keep its own reward");
             Assert.That(
@@ -61,9 +63,6 @@ namespace AMD.Schola.Tests.Environment
                 Is.EqualTo(0.25f),
                 "Second step must not bleed the first reward"
             );
-            Assert.That(m_Fixture.Sink.States, Has.Count.EqualTo(2));
-            Assert.That(m_Fixture.Sink.States[0].Reward, Is.EqualTo(1.5f));
-            Assert.That(m_Fixture.Sink.States[1].Reward, Is.EqualTo(0.25f));
         }
     }
 }

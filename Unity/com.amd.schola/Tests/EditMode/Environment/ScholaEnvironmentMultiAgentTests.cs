@@ -1,0 +1,479 @@
+// Copyright (c) 2026 Advanced Micro Devices, Inc. All Rights Reserved.
+
+using System;
+using System.Collections.Generic;
+using System.Text.RegularExpressions;
+using AMD.Schola;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.TestTools;
+
+namespace AMD.Schola.Tests.Environment
+{
+    /// <summary>
+    /// <see cref="ScholaEnvironment"/> with two agents: agent-id maps, independent rewards and
+    /// episode flags, agent ids and discovery, and rejection of an action map that does not
+    /// match the registered agents.
+    /// </summary>
+    public sealed class ScholaEnvironmentMultiAgentTests
+    {
+        const string AgentAId = "agentA";
+        const string AgentBId = "agentB";
+        static readonly Vector3 StartA = new Vector3(1f, 2f, 3f);
+        static readonly Vector3 StartB = new Vector3(4f, 5f, 6f);
+
+        GameObject m_Root;
+        ScholaEnvironment m_Environment;
+        ScholaAgent m_AgentA;
+        ScholaAgent m_AgentB;
+        ScholaEnvironmentTestFixture.ScriptedReward m_RewardA;
+        ScholaEnvironmentTestFixture.ScriptedReward m_RewardB;
+        ScholaEnvironmentTestFixture.ScriptedEpisodeStatus m_StatusA;
+        ScholaEnvironmentTestFixture.ScriptedEpisodeStatus m_StatusB;
+
+        [SetUp]
+        public void SetUp()
+        {
+            m_Root = new GameObject("ScholaEnvironment");
+            m_Environment = m_Root.AddComponent<ScholaEnvironment>();
+            m_AgentA = CreateAgent("AgentA", StartA, out m_RewardA, out m_StatusA);
+            m_AgentB = CreateAgent("AgentB", StartB, out m_RewardB, out m_StatusB);
+            m_Environment.SetAgents(
+                new[]
+                {
+                    new KeyValuePair<string, ScholaAgent>(AgentAId, m_AgentA),
+                    new KeyValuePair<string, ScholaAgent>(AgentBId, m_AgentB),
+                }
+            );
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            if (m_Root != null)
+            {
+                UnityEngine.Object.DestroyImmediate(m_Root);
+            }
+        }
+
+        [Test]
+        public void Initialize_ReturnsOneDefinitionPerAgentId()
+        {
+            var definitions = m_Environment.Initialize();
+
+            Assert.That(definitions.Keys, Is.EquivalentTo(new[] { AgentAId, AgentBId }));
+            AssertSpace(definitions[AgentAId]);
+            AssertSpace(definitions[AgentBId]);
+        }
+
+        [Test]
+        public void Step_AppliesEachAgentActionAndKeepsRewardAndStatusIndependent()
+        {
+            m_Environment.Initialize();
+            m_RewardA.Reward = 1.5f;
+            m_RewardB.Reward = -0.25f;
+            m_StatusA.Terminated = true;
+            m_StatusB.Truncated = true;
+
+            var states = m_Environment.Step(MoveBoth());
+
+            Assert.That(states[AgentAId].Reward, Is.EqualTo(1.5f));
+            Assert.That(states[AgentAId].Terminated, Is.True);
+            Assert.That(states[AgentAId].Truncated, Is.False);
+            Assert.That(states[AgentBId].Reward, Is.EqualTo(-0.25f));
+            Assert.That(states[AgentBId].Terminated, Is.False);
+            Assert.That(states[AgentBId].Truncated, Is.True);
+            AssertPosition(
+                ScholaEnvironmentTestFixture.PositionFromObservations(
+                    states[AgentAId].Observations
+                ),
+                StartA + new Vector3(0.4f, 0f, 0f)
+            );
+            AssertPosition(
+                ScholaEnvironmentTestFixture.PositionFromObservations(
+                    states[AgentBId].Observations
+                ),
+                StartB + new Vector3(0f, 0.7f, 0f)
+            );
+        }
+
+        [Test]
+        public void Reset_RestoresBothPosesAndReturnsInitialStates()
+        {
+            m_Environment.Initialize();
+            m_Environment.Step(MoveBoth());
+            m_StatusA.Terminated = true;
+
+            var initial = m_Environment.Reset();
+
+            Assert.That(initial[AgentAId], Is.InstanceOf<InitialAgentState>());
+            Assert.That(initial[AgentAId], Is.Not.InstanceOf<AgentState>());
+            Assert.That(initial[AgentBId], Is.InstanceOf<InitialAgentState>());
+            Assert.That(initial[AgentBId], Is.Not.InstanceOf<AgentState>());
+            AssertPosition(
+                ScholaEnvironmentTestFixture.PositionFromObservations(
+                    initial[AgentAId].Observations
+                ),
+                StartA
+            );
+            AssertPosition(
+                ScholaEnvironmentTestFixture.PositionFromObservations(
+                    initial[AgentBId].Observations
+                ),
+                StartB
+            );
+            Assert.That(m_StatusA.Terminated, Is.False);
+        }
+
+        [Test]
+        public void Reset_BeforeInitialize_ReturnsNoStates()
+        {
+            Assert.That(m_Environment.Reset(), Is.Empty);
+        }
+
+        [Test]
+        public void Step_BeforeInitialize_Throws()
+        {
+            Assert.Throws<InvalidOperationException>(() => m_Environment.Step(MoveBoth()));
+        }
+
+        [Test]
+        public void Step_OnlyStepsAgentsWithAnAction()
+        {
+            UnityEngine.Object.DestroyImmediate(m_RewardB);
+            var countingReward = m_AgentB.gameObject.AddComponent<CountingReward>();
+            m_Environment.Initialize();
+
+            var states = m_Environment.Step(
+                new Dictionary<string, Point> { [AgentAId] = Translate(0.4f) }
+            );
+
+            Assert.That(states.Keys, Is.EquivalentTo(new[] { AgentAId }));
+            AssertPosition(m_AgentA.transform.position, StartA + new Vector3(0.4f, 0f, 0f));
+            AssertPosition(m_AgentB.transform.position, StartB);
+            Assert.That(countingReward.Calls, Is.Zero);
+        }
+
+        [Test]
+        public void Step_UnknownAgentId_DoesNotMoveAnyAgent()
+        {
+            AssertActionMapRejected(
+                new Dictionary<string, Point>
+                {
+                    [AgentAId] = Translate(1f),
+                    [AgentBId] = Translate(1f),
+                    ["other"] = Translate(1f),
+                }
+            );
+        }
+
+        [Test]
+        public void Step_NullAction_DoesNotMoveAnyAgent()
+        {
+            AssertActionMapRejected(
+                new Dictionary<string, Point> { [AgentAId] = Translate(1f), [AgentBId] = null }
+            );
+        }
+
+        [Test]
+        public void Step_NullActionMap_Throws()
+        {
+            m_Environment.Initialize();
+
+            Assert.Throws<ArgumentNullException>(() => m_Environment.Step(null));
+        }
+
+        [Test]
+        public void Step_ObservationsAreTakenAfterEveryAgentActs()
+        {
+            var sharedActuator = m_AgentA.GetComponent<TranslateActuator>();
+            m_AgentB.SetActuators(new[] { sharedActuator });
+            m_Environment.Initialize();
+
+            var states = m_Environment.Step(MoveBoth());
+
+            AssertPosition(
+                ScholaEnvironmentTestFixture.PositionFromObservations(
+                    states[AgentAId].Observations
+                ),
+                StartA + new Vector3(0.4f, 0.7f, 0f)
+            );
+            AssertPosition(
+                ScholaEnvironmentTestFixture.PositionFromObservations(
+                    states[AgentBId].Observations
+                ),
+                StartB
+            );
+        }
+
+        [Test]
+        public void Step_MalformedAction_DoesNotMoveAnyAgent()
+        {
+            var malformed = new DictPoint
+            {
+                Points =
+                {
+                    [ScholaEnvironmentTestFixture.TranslateKey] = new BoxPoint { Values = { 1f } },
+                },
+            };
+
+            AssertActionMapRejected(
+                new Dictionary<string, Point> { [AgentAId] = Translate(1f), [AgentBId] = malformed }
+            );
+        }
+
+        [Test]
+        public void Step_UsesRewardOnAgentDescendant()
+        {
+            UnityEngine.Object.DestroyImmediate(m_RewardA);
+            var rewardGo = new GameObject("RewardChild");
+            rewardGo.transform.SetParent(m_AgentA.transform);
+            var childReward = rewardGo.AddComponent<ScholaEnvironmentTestFixture.ScriptedReward>();
+            childReward.Reward = 3f;
+            m_Environment.Initialize();
+
+            var states = m_Environment.Step(ZeroActions());
+
+            Assert.That(states[AgentAId].Reward, Is.EqualTo(3f));
+            Assert.That(states[AgentBId].Reward, Is.EqualTo(0f));
+        }
+
+        [Test]
+        public void Step_NestedAgentDoesNotShareRewardWithParent()
+        {
+            UnityEngine.Object.DestroyImmediate(m_RewardA);
+            m_AgentB.transform.SetParent(m_AgentA.transform);
+            m_RewardB.Reward = 4f;
+            m_Environment.Initialize();
+
+            var states = m_Environment.Step(ZeroActions());
+
+            Assert.That(states[AgentAId].Reward, Is.EqualTo(0f));
+            Assert.That(states[AgentBId].Reward, Is.EqualTo(4f));
+        }
+
+        [Test]
+        public void Step_RewardOnEnvironmentObject_IsIgnoredWithSeveralAgents()
+        {
+            UnityEngine.Object.DestroyImmediate(m_RewardA);
+            m_Root.AddComponent<ScholaEnvironmentTestFixture.ScriptedReward>().Reward = 5f;
+            LogAssert.Expect(LogType.Warning, new Regex("Put them on each agent instead"));
+            m_Environment.Initialize();
+
+            var states = m_Environment.Step(ZeroActions());
+
+            Assert.That(states[AgentAId].Reward, Is.EqualTo(0f));
+        }
+
+        [Test]
+        public void Initialize_BlankIds_UseGameObjectNames()
+        {
+            m_Environment.SetAgents(
+                new[]
+                {
+                    new KeyValuePair<string, ScholaAgent>(" ", m_AgentA),
+                    new KeyValuePair<string, ScholaAgent>(null, m_AgentB),
+                }
+            );
+
+            var definitions = m_Environment.Initialize();
+
+            Assert.That(definitions.Keys, Is.EquivalentTo(new[] { "AgentA", "AgentB" }));
+        }
+
+        [Test]
+        public void Initialize_LoneAgentWithBlankId_IsTheDefaultAgentId()
+        {
+            m_Environment.SetAgent(m_AgentA);
+
+            var definitions = m_Environment.Initialize();
+
+            Assert.That(
+                definitions.Keys,
+                Is.EquivalentTo(new[] { ScholaEnvironment.DefaultAgentId })
+            );
+        }
+
+        [Test]
+        public void Initialize_NoAgentsAssigned_UsesAgentsUnderTheEnvironment()
+        {
+            m_Environment.SetAgents(new KeyValuePair<string, ScholaAgent>[0]);
+
+            var definitions = m_Environment.Initialize();
+
+            Assert.That(definitions.Keys, Is.EquivalentTo(new[] { "AgentA", "AgentB" }));
+        }
+
+        [Test]
+        public void Initialize_NoAgentAnywhere_Throws()
+        {
+            var empty = new GameObject("EmptyEnvironment");
+            try
+            {
+                var environment = empty.AddComponent<ScholaEnvironment>();
+
+                Assert.Throws<InvalidOperationException>(() => environment.Initialize());
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(empty);
+            }
+        }
+
+        [Test]
+        public void Initialize_DuplicateAgentId_Throws()
+        {
+            m_Environment.SetAgents(
+                new[]
+                {
+                    new KeyValuePair<string, ScholaAgent>(AgentAId, m_AgentA),
+                    new KeyValuePair<string, ScholaAgent>(AgentAId, m_AgentB),
+                }
+            );
+
+            Assert.Throws<InvalidOperationException>(() => m_Environment.Initialize());
+        }
+
+        [Test]
+        public void Initialize_NullAgent_Throws()
+        {
+            m_Environment.SetAgents(
+                new[] { new KeyValuePair<string, ScholaAgent>(AgentAId, null) }
+            );
+
+            Assert.Throws<InvalidOperationException>(() => m_Environment.Initialize());
+        }
+
+        [Test]
+        public void Initialize_SameAgentRegisteredTwice_Throws()
+        {
+            m_Environment.SetAgents(
+                new[]
+                {
+                    new KeyValuePair<string, ScholaAgent>(AgentAId, m_AgentA),
+                    new KeyValuePair<string, ScholaAgent>(AgentBId, m_AgentA),
+                }
+            );
+
+            Assert.Throws<InvalidOperationException>(() => m_Environment.Initialize());
+        }
+
+        /// <summary>Test-only <see cref="IReward"/> that counts how often it is asked.</summary>
+        public sealed class CountingReward : MonoBehaviour, IReward
+        {
+            public float Reward;
+            public int Calls;
+
+            public void OnEpisodeReset() { }
+
+            public float ComputeReward()
+            {
+                Calls++;
+                return Reward;
+            }
+        }
+
+        Dictionary<string, Point> ZeroActions()
+        {
+            return new Dictionary<string, Point>
+            {
+                [AgentAId] = Translate(0f),
+                [AgentBId] = Translate(0f),
+            };
+        }
+
+        Dictionary<string, Point> MoveBoth()
+        {
+            return new Dictionary<string, Point>
+            {
+                [AgentAId] = Translate(0.4f),
+                [AgentBId] = Translate(0f, 0.7f),
+            };
+        }
+
+        void AssertActionMapRejected(IReadOnlyDictionary<string, Point> actions)
+        {
+            m_Environment.Initialize();
+            var beforeA = m_AgentA.transform.position;
+            var beforeB = m_AgentB.transform.position;
+
+            Assert.Throws<ArgumentException>(() => m_Environment.Step(actions));
+
+            AssertPosition(m_AgentA.transform.position, beforeA);
+            AssertPosition(m_AgentB.transform.position, beforeB);
+        }
+
+        ScholaAgent CreateAgent(
+            string name,
+            Vector3 localPosition,
+            out ScholaEnvironmentTestFixture.ScriptedReward reward,
+            out ScholaEnvironmentTestFixture.ScriptedEpisodeStatus status
+        )
+        {
+            var agentGo = new GameObject(name);
+            agentGo.transform.SetParent(m_Root.transform);
+            agentGo.transform.localPosition = localPosition;
+            agentGo.transform.localRotation = Quaternion.identity;
+            agentGo.transform.localScale = Vector3.one;
+
+            var sensor = agentGo.AddComponent<PositionSensor>();
+            sensor.ObservationKey = ScholaEnvironmentTestFixture.PositionKey;
+            var actuator = agentGo.AddComponent<TranslateActuator>();
+            actuator.ActionKey = ScholaEnvironmentTestFixture.TranslateKey;
+            reward = agentGo.AddComponent<ScholaEnvironmentTestFixture.ScriptedReward>();
+            status = agentGo.AddComponent<ScholaEnvironmentTestFixture.ScriptedEpisodeStatus>();
+
+            var agent = agentGo.AddComponent<ScholaAgent>();
+            agent.SetSensors(new[] { sensor });
+            agent.SetActuators(new[] { actuator });
+            return agent;
+        }
+
+        static DictPoint Translate(float dx, float dy = 0f, float dz = 0f)
+        {
+            return new DictPoint
+            {
+                Points =
+                {
+                    [ScholaEnvironmentTestFixture.TranslateKey] = new BoxPoint
+                    {
+                        Values = { dx, dy, dz },
+                    },
+                },
+            };
+        }
+
+        static void AssertSpace(InteractionDefinition definition)
+        {
+            var observationSpace = definition.ObservationSpace as DictSpace;
+            Assert.That(observationSpace, Is.Not.Null);
+            Assert.That(
+                observationSpace.Spaces.ContainsKey(ScholaEnvironmentTestFixture.PositionKey),
+                Is.True
+            );
+
+            var actionSpace = definition.ActionSpace as DictSpace;
+            Assert.That(actionSpace, Is.Not.Null);
+            Assert.That(
+                actionSpace.Spaces.ContainsKey(ScholaEnvironmentTestFixture.TranslateKey),
+                Is.True
+            );
+        }
+
+        static void AssertPosition(Vector3 actual, Vector3 expected)
+        {
+            Assert.That(
+                actual.x,
+                Is.EqualTo(expected.x).Within(ScholaEnvironmentTestFixture.Tolerance)
+            );
+            Assert.That(
+                actual.y,
+                Is.EqualTo(expected.y).Within(ScholaEnvironmentTestFixture.Tolerance)
+            );
+            Assert.That(
+                actual.z,
+                Is.EqualTo(expected.z).Within(ScholaEnvironmentTestFixture.Tolerance)
+            );
+        }
+    }
+}

@@ -159,7 +159,7 @@ namespace AMD.Schola.Tests.Training
             var go = new GameObject("TrainingMultiAgentDefinitionTest");
             var agentA = AddTranslateAgent(go, "A", "position");
             var agentB = AddTranslateAgent(go, "B", "position");
-            var environment = go.AddComponent<ScholaMultiAgentEnvironment>();
+            var environment = go.AddComponent<ScholaEnvironment>();
             environment.SetAgents(
                 new[]
                 {
@@ -192,34 +192,70 @@ namespace AMD.Schola.Tests.Training
             }
         }
 
-        [Test]
-        public void StartServer_UsesAssignedMultiAgentFieldBeforeSingleAgentComponent()
+        static string DefinitionIds(TrainingServer server)
         {
-            var go = new GameObject("TrainingResolveMultiAgent");
-            var singleAgent = AddTranslateAgent(go, "Single", "position");
-            var multiAgent = AddTranslateAgent(go, "Multi", "position");
-            var single = go.AddComponent<ScholaEnvironment>();
-            single.SetAgent(singleAgent);
-            var multi = go.AddComponent<ScholaMultiAgentEnvironment>();
-            multi.SetAgents(
-                new[] { new KeyValuePair<string, ScholaAgent>("team_agent", multiAgent) }
+            var response = JsonUtility.FromJson<TrainingResponse>(
+                Exchange(
+                    server,
+                    server.BoundPort,
+                    "{\"version\":" + TrainingWire.Version + ",\"command\":\"start\"}",
+                    "{\"version\":" + TrainingWire.Version + ",\"command\":\"definition\"}"
+                )
+            );
+            Assert.That(response.ok, Is.True, response.error);
+            return string.Join(",", Array.ConvertAll(response.agents, agent => agent.id));
+        }
+
+        [Test]
+        public void StartServer_UsesAssignedEnvironmentBeforeTheOneOnItsGameObject()
+        {
+            var go = new GameObject("TrainingResolveAssigned");
+            var other = new GameObject("TrainingAssignedEnvironment");
+            go.AddComponent<ScholaEnvironment>()
+                .SetAgents(
+                    new[]
+                    {
+                        new KeyValuePair<string, ScholaAgent>(
+                            "own",
+                            AddTranslateAgent(go, "Own", "position")
+                        ),
+                    }
+                );
+            var assigned = other.AddComponent<ScholaEnvironment>();
+            assigned.SetAgents(
+                new[]
+                {
+                    new KeyValuePair<string, ScholaAgent>(
+                        "assigned",
+                        AddTranslateAgent(other, "Assigned", "position")
+                    ),
+                }
             );
             var server = go.AddComponent<TrainingServer>();
-            SetSerializedField(server, "m_MultiAgentEnvironment", multi);
+            SetSerializedField(server, "m_Environment", assigned);
             try
             {
                 server.StartServer();
-                var response = JsonUtility.FromJson<TrainingResponse>(
-                    Exchange(
-                        server,
-                        server.BoundPort,
-                        "{\"version\":" + TrainingWire.Version + ",\"command\":\"start\"}",
-                        "{\"version\":" + TrainingWire.Version + ",\"command\":\"definition\"}"
-                    )
-                );
-                Assert.That(response.ok, Is.True);
-                Assert.That(response.agents, Has.Length.EqualTo(1));
-                Assert.That(response.agents[0].id, Is.EqualTo("team_agent"));
+                Assert.That(DefinitionIds(server), Is.EqualTo("assigned"));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+                UnityEngine.Object.DestroyImmediate(other);
+            }
+        }
+
+        [Test]
+        public void StartServer_UnassignedUsesTheEnvironmentAndAgentsOnItsGameObject()
+        {
+            var go = new GameObject("TrainingResolveOwn");
+            AddTranslateAgent(go, "Agent", "position");
+            go.AddComponent<ScholaEnvironment>();
+            var server = go.AddComponent<TrainingServer>();
+            try
+            {
+                server.StartServer();
+                Assert.That(DefinitionIds(server), Is.EqualTo(ScholaEnvironment.DefaultAgentId));
             }
             finally
             {
@@ -228,20 +264,10 @@ namespace AMD.Schola.Tests.Training
         }
 
         [Test]
-        public void StartServer_RejectsBothEnvironmentFieldsAssigned()
+        public void StartServer_WithoutAnEnvironment_Throws()
         {
-            var go = new GameObject("TrainingBothEnvironments");
-            var singleAgent = go.AddComponent<ScholaAgent>();
-            var multiAgent = AddTranslateAgent(go, "Multi", "position");
-            var single = go.AddComponent<ScholaEnvironment>();
-            single.SetAgent(singleAgent);
-            var multi = go.AddComponent<ScholaMultiAgentEnvironment>();
-            multi.SetAgents(
-                new[] { new KeyValuePair<string, ScholaAgent>("team_agent", multiAgent) }
-            );
+            var go = new GameObject("TrainingNoEnvironment");
             var server = go.AddComponent<TrainingServer>();
-            SetSerializedField(server, "m_Environment", single);
-            SetSerializedField(server, "m_MultiAgentEnvironment", multi);
             try
             {
                 Assert.Throws<InvalidOperationException>(() => server.StartServer());

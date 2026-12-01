@@ -103,10 +103,9 @@ namespace AMD.Schola.Tests.Training
             var episode = root.AddComponent<Episode>();
             episode.Agent = agentObject.transform;
             episode.Team = new[] { episode };
+            // A lone agent's hooks may sit on the environment's GameObject.
             var environment = root.AddComponent<ScholaEnvironment>();
             environment.SetAgent(agent);
-            environment.SetReward(episode);
-            environment.SetEpisodeStatus(episode);
             server.StartServer(environment, port);
         }
 
@@ -132,7 +131,7 @@ namespace AMD.Schola.Tests.Training
             }
             foreach (var episode in team)
                 episode.Team = team;
-            var environment = root.AddComponent<ScholaMultiAgentEnvironment>();
+            var environment = root.AddComponent<ScholaEnvironment>();
             environment.SetAgents(agents);
             server.StartServer(environment, port);
         }

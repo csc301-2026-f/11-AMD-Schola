@@ -92,7 +92,12 @@ namespace AMD.Schola.Samples.TrainingDemo.Tests
                     delta.Values.AddRange(new[] { 0.1f, 0f, 0f });
                     action.Points["translate"] = delta;
                     for (var i = 0; i < 20; i++)
-                        environment.Step(action);
+                        environment.Step(
+                            new System.Collections.Generic.Dictionary<string, Point>
+                            {
+                                [ScholaEnvironment.DefaultAgentId] = action,
+                            }
+                        );
                     Assert.That(agent.transform.position.x, Is.GreaterThan(initial.x + 1.7f));
                     environment.Reset();
                     Assert.That(agent.transform.position, Is.EqualTo(initial));

@@ -146,12 +146,10 @@ classDiagram
     +Step() bool
   }
   class SimpleStepper
-  class StepperRunner {
-    +Setup(stepper, agents, policy)
-  }
 
   %% —— Unity Inference US5 ——
   class PolicyRunner {
+    +FramesPerStep int
     +StartRunning()
     +StopRunning()
   }
@@ -197,8 +195,7 @@ classDiagram
   SimpleStepper ..|> IStepper
   SentisPolicy ..|> IPolicy
   PolicyRunner --> SentisPolicy
-  PolicyRunner --> StepperRunner
-  StepperRunner --> SimpleStepper
+  PolicyRunner --> SimpleStepper
   SimpleStepper --> IPolicy
   SimpleStepper --> IAgent
 ```

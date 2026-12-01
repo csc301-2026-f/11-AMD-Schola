@@ -244,6 +244,10 @@ namespace AMD.Schola.Tests.Environment
             UnityEngine.Object.DestroyImmediate(m_RewardA);
             m_AgentB.transform.SetParent(m_AgentA.transform);
             m_RewardB.Reward = 4f;
+            LogAssert.Expect(
+                LogType.Warning,
+                new Regex($"agent '{AgentAId}' has no {nameof(IReward)}")
+            );
             m_Environment.Initialize();
 
             var states = m_Environment.Step(ZeroActions());
@@ -258,6 +262,10 @@ namespace AMD.Schola.Tests.Environment
             UnityEngine.Object.DestroyImmediate(m_RewardA);
             m_Root.AddComponent<ScholaEnvironmentTestFixture.ScriptedReward>().Reward = 5f;
             LogAssert.Expect(LogType.Warning, new Regex("Put them on each agent instead"));
+            LogAssert.Expect(
+                LogType.Warning,
+                new Regex($"agent '{AgentAId}' has no {nameof(IReward)}")
+            );
             m_Environment.Initialize();
 
             var states = m_Environment.Step(ZeroActions());

@@ -55,7 +55,7 @@ normal completion. A checkpoint is an SB3 model, not a Unity inference asset;
 model export and loading belong to US5.
 
 The gRPC runtime (Grpc.Core 2.46.6) ships Editor plugins for Windows x64, Linux
-x64/arm64 and macOS x64. On Apple Silicon, run the Editor under Rosetta, or use
+x64 and macOS x64. On Apple Silicon, run the Editor under Rosetta, or use
 a Linux or Windows host, until an osx-arm64 `grpc_csharp_ext` binary is
 available. Player builds do not include a training server yet.
 

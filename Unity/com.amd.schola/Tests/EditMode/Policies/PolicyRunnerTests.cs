@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Advanced Micro Devices, Inc. All Rights Reserved.
 
 using System.Collections.Generic;
+using System.Reflection;
 using System.Text.RegularExpressions;
 using NUnit.Framework;
 using Unity.InferenceEngine;
@@ -60,12 +61,6 @@ namespace AMD.Schola.Tests.Policies
         }
 
         [Test]
-        public void AddComponent_AlsoAddsStepperRunner()
-        {
-            Assert.That(m_RunnerObject.GetComponent<StepperRunner>(), Is.Not.Null);
-        }
-
-        [Test]
         public void StartRunning_WithMatchingModel_IsRunning()
         {
             m_Runner.Model = LoadModel(ReachTargetPath);
@@ -81,6 +76,45 @@ namespace AMD.Schola.Tests.Policies
             Assert.That(m_Runner.StartRunning(), Is.True);
 
             m_Runner.StopRunning();
+
+            Assert.That(m_Runner.IsRunning, Is.False);
+        }
+
+        [Test]
+        public void Update_WithFramesPerStep_StepsOnlyEveryNthFrame()
+        {
+            m_AgentObject.transform.position = new Vector3(2f, 0f, 0f);
+            m_Runner.Model = LoadModel(ReachTargetPath);
+            m_Runner.FramesPerStep = 3;
+            Assert.That(m_Runner.StartRunning(), Is.True);
+
+            RunUpdate();
+            RunUpdate();
+            Assert.That(m_AgentObject.transform.position, Is.EqualTo(new Vector3(2f, 0f, 0f)));
+
+            RunUpdate();
+            Assert.That(m_AgentObject.transform.position, Is.Not.EqualTo(new Vector3(2f, 0f, 0f)));
+        }
+
+        [Test]
+        public void FramesPerStep_BelowOne_IsClampedToOne()
+        {
+            m_Runner.FramesPerStep = 0;
+
+            Assert.That(m_Runner.FramesPerStep, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void Update_WhenStepFails_StopsRunning()
+        {
+            m_Runner.Model = LoadModel(ReachTargetPath);
+            Assert.That(m_Runner.StartRunning(), Is.True);
+
+            Object.DestroyImmediate(m_Agent);
+
+            LogAssert.Expect(LogType.Error, new Regex("All agents were destroyed"));
+            LogAssert.Expect(LogType.Error, new Regex("Step failed, stopping"));
+            RunUpdate();
 
             Assert.That(m_Runner.IsRunning, Is.False);
         }
@@ -112,7 +146,7 @@ namespace AMD.Schola.Tests.Policies
             Assert.That(m_Runner.StartRunning(), Is.False);
         }
 
-        // StepperRunner.Update does not run in Edit Mode, so this drives the same
+        // PolicyRunner.Update does not run in Edit Mode, so this drives the same
         // stepper/policy/agent loop directly. Without action clamping, the first step would
         // throw because TranslateActuator rejects the model's raw output (about +/-2).
         [Test]
@@ -147,6 +181,14 @@ namespace AMD.Schola.Tests.Policies
                 Vector3.Distance(m_AgentObject.transform.position, Vector3.zero),
                 Is.LessThan(0.5f)
             );
+        }
+
+        // Update is private and Unity does not call it in Edit Mode, so call it directly.
+        void RunUpdate()
+        {
+            typeof(PolicyRunner)
+                .GetMethod("Update", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(m_Runner, null);
         }
 
         static ModelAsset LoadModel(string path)

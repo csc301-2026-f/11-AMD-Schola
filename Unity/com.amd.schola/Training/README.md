@@ -1,6 +1,9 @@
 # Unity Training (US4)
 
-This folder contains the Unity-side training connection.
+This folder contains the Unity-side training connection. `GrpcTrainingServer`
+hosts Schola's `GymService` in-process and dispatches requests to
+`TrainingSession` on Unity's main thread. The session speaks
+`IScholaEnvironment`, where a lone agent with no id is called `SingleAgent`.
 
 Unity follows Unreal's communication strategy: the engine hosts Schola's
 `GymService` in-process and Python connects with `GrpcProtocol`.
@@ -12,8 +15,8 @@ Unity follows Unreal's communication strategy: the engine hosts Schola's
 - `Grpc/GymServiceImpl.cs` implements `StartGymConnector`,
   `RequestTrainingDefinition` and `UpdateState`, mapping protobuf onto
   `TrainingSession` through `ProtoTrainingMapper`.
-- `TrainingSession.cs` drives `IMultiAgentEnvironment` (a single-agent
-  `ScholaEnvironment` is wrapped under the id `SingleAgent`) and implements
+- `TrainingSession.cs` drives `IScholaEnvironment` (a lone agent with no id is
+  called `SingleAgent`) and implements
   reset modes, episode completion and action validation. `TrainingWire.cs` holds
   the in-memory request/response types and space/point conversions it uses.
 - `Generated/` holds C# bindings for `Proto/`; `Plugins/Grpc/` holds the

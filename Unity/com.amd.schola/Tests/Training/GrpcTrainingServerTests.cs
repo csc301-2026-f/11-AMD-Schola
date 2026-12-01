@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Advanced Micro Devices, Inc. All Rights Reserved.
 
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -89,33 +90,178 @@ namespace AMD.Schola.Tests.Training
             Assert.That(GrpcTrainingServer.ResolvePort(8000), Is.EqualTo(8000));
         }
 
-        [Test]
-        public void StartServer_RejectsBothEnvironmentFieldsAssigned()
+        static string DefinitionIds(GrpcTrainingServer server)
         {
-            var go = new GameObject("GrpcBothEnvironments");
-            var singleAgent = go.AddComponent<ScholaAgent>();
-            var multiAgent = AddTranslateAgent(go, "Multi", "position");
-            var single = go.AddComponent<ScholaEnvironment>();
-            single.SetAgent(singleAgent);
-            var multi = go.AddComponent<ScholaMultiAgentEnvironment>();
-            multi.SetAgents(
-                new[]
-                {
-                    new System.Collections.Generic.KeyValuePair<string, ScholaAgent>(
-                        "team_agent",
-                        multiAgent
-                    ),
-                }
+            AssumeNativeGrpcLoads();
+            Exchange(
+                server,
+                client => client.StartGymConnectorAsync(new global::Schola.GymConnectorStartRequest())
             );
+            var definition = Exchange(
+                server,
+                client =>
+                    client.RequestTrainingDefinitionAsync(
+                        new global::Schola.TrainingDefinitionRequest()
+                    )
+            );
+            Assert.That(definition.EnvironmentDefinitions, Has.Count.EqualTo(1));
+            var ids = new List<string>(
+                definition.EnvironmentDefinitions[0].AgentDefinitions.Keys
+            );
+            ids.Sort(StringComparer.Ordinal);
+            return string.Join(",", ids);
+        }
+
+        [Test]
+        public void StartServer_WithoutAnEnvironment_Throws()
+        {
+            var go = new GameObject("GrpcNoEnvironment");
             var server = go.AddComponent<GrpcTrainingServer>();
-            SetSerializedField(server, "m_Environment", single);
-            SetSerializedField(server, "m_MultiAgentEnvironment", multi);
             try
             {
                 Assert.Throws<InvalidOperationException>(() => server.StartServer());
             }
             finally
             {
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
+        public void StartServer_UnassignedUsesTheEnvironmentAndAgentsOnItsGameObject()
+        {
+            AssumeNativeGrpcLoads();
+
+            var go = new GameObject("GrpcResolveOwn");
+            AddTranslateAgent(go, "Agent", "position");
+            go.AddComponent<ScholaEnvironment>();
+            var server = go.AddComponent<GrpcTrainingServer>();
+            SetSerializedField(server, "m_Port", 0);
+            try
+            {
+                try
+                {
+                    server.StartServer();
+                }
+                catch (DllNotFoundException error)
+                {
+                    Assert.Fail("Native grpc_csharp_ext failed to load: " + error.Message);
+                }
+                catch (TypeInitializationException error)
+                    when (error.InnerException is DllNotFoundException)
+                {
+                    Assert.Fail(
+                        "Native grpc_csharp_ext failed to load: " + error.InnerException.Message
+                    );
+                }
+
+                Assert.That(DefinitionIds(server), Is.EqualTo(ScholaEnvironment.DefaultAgentId));
+            }
+            finally
+            {
+                server.StopServer();
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
+        public void StartServer_UsesAssignedEnvironmentBeforeTheOneOnItsGameObject()
+        {
+            AssumeNativeGrpcLoads();
+
+            var go = new GameObject("GrpcResolveAssigned");
+            var other = new GameObject("GrpcAssignedEnvironment");
+            go.AddComponent<ScholaEnvironment>()
+                .SetAgents(
+                    new[]
+                    {
+                        new KeyValuePair<string, ScholaAgent>(
+                            "own",
+                            AddTranslateAgent(go, "Own", "position")
+                        ),
+                    }
+                );
+            var assigned = other.AddComponent<ScholaEnvironment>();
+            assigned.SetAgents(
+                new[]
+                {
+                    new KeyValuePair<string, ScholaAgent>(
+                        "assigned",
+                        AddTranslateAgent(other, "Assigned", "position")
+                    ),
+                }
+            );
+            var server = go.AddComponent<GrpcTrainingServer>();
+            SetSerializedField(server, "m_Environment", assigned);
+            SetSerializedField(server, "m_Port", 0);
+            try
+            {
+                try
+                {
+                    server.StartServer();
+                }
+                catch (DllNotFoundException error)
+                {
+                    Assert.Fail("Native grpc_csharp_ext failed to load: " + error.Message);
+                }
+                catch (TypeInitializationException error)
+                    when (error.InnerException is DllNotFoundException)
+                {
+                    Assert.Fail(
+                        "Native grpc_csharp_ext failed to load: " + error.InnerException.Message
+                    );
+                }
+
+                Assert.That(DefinitionIds(server), Is.EqualTo("assigned"));
+            }
+            finally
+            {
+                server.StopServer();
+                UnityEngine.Object.DestroyImmediate(go);
+                UnityEngine.Object.DestroyImmediate(other);
+            }
+        }
+
+        [Test]
+        public void StartServer_ServesMultiAgentEnvironmentOverGymService()
+        {
+            AssumeNativeGrpcLoads();
+
+            var go = new GameObject("GrpcMultiAgentDefinition");
+            var agentA = AddTranslateAgent(go, "A", "position");
+            var agentB = AddTranslateAgent(go, "B", "position");
+            var environment = go.AddComponent<ScholaEnvironment>();
+            environment.SetAgents(
+                new[]
+                {
+                    new KeyValuePair<string, ScholaAgent>("agent_0", agentA),
+                    new KeyValuePair<string, ScholaAgent>("agent_1", agentB),
+                }
+            );
+            var server = go.AddComponent<GrpcTrainingServer>();
+            try
+            {
+                try
+                {
+                    server.StartServer(environment, 0);
+                }
+                catch (DllNotFoundException error)
+                {
+                    Assert.Fail("Native grpc_csharp_ext failed to load: " + error.Message);
+                }
+                catch (TypeInitializationException error)
+                    when (error.InnerException is DllNotFoundException)
+                {
+                    Assert.Fail(
+                        "Native grpc_csharp_ext failed to load: " + error.InnerException.Message
+                    );
+                }
+
+                Assert.That(DefinitionIds(server), Is.EqualTo("agent_0,agent_1"));
+            }
+            finally
+            {
+                server.StopServer();
                 UnityEngine.Object.DestroyImmediate(go);
             }
         }

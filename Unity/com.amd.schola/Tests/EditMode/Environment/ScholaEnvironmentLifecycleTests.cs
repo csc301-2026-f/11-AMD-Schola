@@ -29,7 +29,7 @@ namespace AMD.Schola.Tests.Environment
         [Test]
         public void Initialize_ReturnsAgentObservationAndActionSpaces()
         {
-            var definition = m_Fixture.Environment.Initialize();
+            var definition = m_Fixture.Initialize();
 
             Assert.That(definition, Is.Not.Null);
             var observationSpace = definition.ObservationSpace as DictSpace;
@@ -65,7 +65,7 @@ namespace AMD.Schola.Tests.Environment
             const float dx = 0.4f;
             const float dy = 0.7f;
 
-            var initial = m_Fixture.Environment.Reset();
+            var initial = m_Fixture.Reset();
             Assert.That(initial, Is.InstanceOf<InitialAgentState>());
             Assert.That(initial, Is.Not.InstanceOf<AgentState>());
             AssertPosition(
@@ -73,10 +73,9 @@ namespace AMD.Schola.Tests.Environment
                 start,
                 "Reset observations must match snapshot pose P"
             );
-            Assert.That(m_Fixture.Sink.InitialStates, Has.Count.EqualTo(1));
 
             m_Fixture.Reward.Reward = 1.5f;
-            var step1 = m_Fixture.Environment.Step(m_Fixture.TranslateAction(dx));
+            var step1 = m_Fixture.Step(m_Fixture.TranslateAction(dx));
             var afterDx = start + new Vector3(dx, 0f, 0f);
             AssertPosition(
                 ScholaEnvironmentTestFixture.PositionFromObservations(step1.Observations),
@@ -88,13 +87,11 @@ namespace AMD.Schola.Tests.Environment
             Assert.That(step1.Truncated, Is.False);
 
             m_Fixture.Status.Terminated = true;
-            var terminal = m_Fixture.Environment.Step(m_Fixture.TranslateAction(0f));
+            var terminal = m_Fixture.Step(m_Fixture.TranslateAction(0f));
             Assert.That(terminal.Terminated, Is.True);
-            Assert.That(m_Fixture.Sink.States, Has.Count.EqualTo(2));
-            Assert.That(m_Fixture.Sink.States[1].Terminated, Is.True);
 
             m_Fixture.Reward.Reward = 0.25f;
-            var reset2 = m_Fixture.Environment.Reset();
+            var reset2 = m_Fixture.Reset();
             Assert.That(reset2, Is.InstanceOf<InitialAgentState>());
             Assert.That(reset2, Is.Not.InstanceOf<AgentState>());
             AssertPosition(
@@ -102,9 +99,8 @@ namespace AMD.Schola.Tests.Environment
                 start,
                 "Second reset observations must be P again, not P+dx"
             );
-            Assert.That(m_Fixture.Sink.InitialStates, Has.Count.EqualTo(2));
 
-            var stepNext = m_Fixture.Environment.Step(m_Fixture.TranslateAction(0f, dy));
+            var stepNext = m_Fixture.Step(m_Fixture.TranslateAction(0f, dy));
             var afterDy = start + new Vector3(0f, dy, 0f);
             AssertPosition(
                 m_Fixture.AgentGo.transform.position,

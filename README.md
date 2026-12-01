@@ -38,12 +38,12 @@ Jump to [About](#about-this-project) · [What's new in D4](#whats-new-in-d4) · 
 
 At D3 (tag `D3`) training worked for one agent at a time and had to be started from a terminal. Both limits are now gone.
 
-- **Several agents in one scene.** `ScholaMultiAgentEnvironment` runs any number of agents, each under its own id, and applies every agent's action before any agent observes ([#28](https://github.com/csc301-2026-f/11-AMD-Schola/pull/28)). `schola unity train` can train these scenes, and the Training Demo sample now includes a two-agent scene ([#32](https://github.com/csc301-2026-f/11-AMD-Schola/pull/32)).
+- **Several agents in one scene.** `ScholaEnvironment` runs any number of agents, each under its own id, and applies every agent's action before any agent observes ([#28](https://github.com/csc301-2026-f/11-AMD-Schola/pull/28)). `schola unity train` can train these scenes, and the Training Demo sample now includes a two-agent scene ([#32](https://github.com/csc301-2026-f/11-AMD-Schola/pull/32)).
 - **Finished agents behave as they do in Unreal.** An agent that finishes early stops moving and keeps reporting its last state, the episode ends only when every agent is done, and an action sent to a finished agent brings it back. This holds in all three of Schola's reset modes ([#32](https://github.com/csc301-2026-f/11-AMD-Schola/pull/32)).
 - **Binary choices.** A new MultiBinary space carries on and off values as real booleans instead of zeros and ones in a Box ([#25](https://github.com/csc301-2026-f/11-AMD-Schola/pull/25)).
 - **Start training from Unity.** The gRPC Training Server can launch the Python trainer itself when you press Play, so no terminal is needed ([#31](https://github.com/csc301-2026-f/11-AMD-Schola/pull/31)).
 - **Setup guide and ready-made scenes (US6).** The Training Demo sample now ships training and inference scenes with trained models, including a harder Danger Zone task with randomized episodes, together with a full [setup guide](Unity/com.amd.schola/Documentation~/setup.md) ([#33](https://github.com/csc301-2026-f/11-AMD-Schola/pull/33)).
-- **More tests.** CI now runs 136 Unity tests, up from 76 at D3, and the Training Demo sample brings its own tests that run once it is imported.
+- **More tests.** CI now runs 141 Unity tests, up from 76 at D3, and the Training Demo sample brings its own tests that run once it is imported.
 
 How the product changed between D2 and D3 is described in [`deliverables/D3/product-evolution.md`](deliverables/D3/product-evolution.md).
 
@@ -52,7 +52,7 @@ How the product changed between D2 and D3 is described in [`deliverables/D3/prod
 | Feedback | What we did |
 | --- | --- |
 | AMD (3 November) explained that a Box holding 0 and 1 does not mean the same thing to a trainer as a binary space. | MultiBinary spaces and points now exist on both the Unity and Python sides, and empty or malformed ones are rejected ([#25](https://github.com/csc301-2026-f/11-AMD-Schola/pull/25)). |
-| AMD (3 November) recommended that the Gym service collect every environment's state and send it as one batch, rather than each environment submitting state through its own callback. | `TrainingSession` steps the environment, takes one state per agent from the result and returns them together in one response. The training path does not use the `ITrainingStateSink` callback. |
+| AMD (3 November) recommended that the Gym service collect every environment's state and send it as one batch, rather than each environment submitting state through its own callback. | `TrainingSession` steps the environment, takes one state per agent from the result and returns them together in one response. There is no per-environment callback, and the unused `ITrainingStateSink` placeholder has been removed. |
 | AMD (3 November) explained why automatic reset matters for vectorized training. | All three reset modes (same step, next step and disabled) are implemented and tested, including in scenes with several agents. |
 | AMD (3 November) said truncation limits belong to the environment developer. | Each scene decides when an episode ends through its own `IEpisodeStatus` component, and the package sets no fixed step limit. |
 | AMD (3 November) agreed that batched inference could wait. | It is still planned, and `SentisPolicy` runs one agent per call today. |
@@ -119,12 +119,12 @@ This is the main workflow. You train a cube to reach a ball, save what it learne
 
 **Step 3. Run what it learned, with Python closed.**
 1. Stop Play Mode. `Assets/Models/cube.onnx` appears in the **Project** window, and if it does not, choose **Assets → Refresh**.
-2. Open `Scenes/ScholaInferenceDemo.unity`, select `Schola Training Environment`, and drag `cube.onnx` into the **Model** field of its **Policy Runner**. In your own scene you would instead click **Add Component**, add a **Policy Runner** (which also adds a Stepper Runner), put the agent's `ScholaAgent` in its **Agents** list, and assign the model.
+2. Open `Scenes/ScholaInferenceDemo.unity`, select `Schola Training Environment`, and drag `cube.onnx` into the **Model** field of its **Policy Runner**. In your own scene you would instead click **Add Component**, add a **Policy Runner**, put the agent's `ScholaAgent` in its **Agents** list, and assign the model.
 3. Press **Play**. Your model now controls the cube with no Python running. If the model does not fit the agent, for example because its input or output names or sizes differ, the Console explains why instead of failing silently.
 
 ### 3. Train several agents at once
 
-1. Choose **Tools → Schola → Create Multi-Agent Training Demo Scene** and save the scene. It builds two cubes, each with its own ball, under one `ScholaMultiAgentEnvironment`.
+1. Choose **Tools → Schola → Create Multi-Agent Training Demo Scene** and save the scene. It builds two cubes, each with its own ball, under one `ScholaEnvironment`.
 2. Turn on **Run In Background**, set up the scene's **gRPC Training Server** exactly as in step 2 of flow 2, and press **Play**.
 
 Both cubes share one policy while they train. This works because they see and act in the same way and their episodes end on the same step. When agents differ, or finish at different times, train them with RLlib connected to Unity's gRPC port as described in the [training guide](Unity/com.amd.schola/Documentation~/training.md#multi-agent-training).
@@ -152,9 +152,9 @@ Everything is built around one loop that repeats while the game runs. Sensors **
 | --- | --- | --- | --- |
 | 1 | **Define what an agent sees** (US1) | Add a `ScholaAgent` and sensors such as `PositionSensor`. Observations are read fresh from the scene each time and keep a consistent format. | Done |
 | 2 | **Apply an agent's actions** (US2) | Add actuators such as `TranslateActuator`. Valid actions move the object, and invalid actions are rejected with a clear error. | Done |
-| 3 | **Control training episodes** (US3) | Use `ScholaEnvironment` for one agent, or `ScholaMultiAgentEnvironment` for several, to report rewards, episode endings (terminated or truncated) and resets, so that agents can learn from repeated attempts. | Done for one or many agents |
+| 3 | **Control training episodes** (US3) | Use `ScholaEnvironment`, with one agent or several, to report rewards, episode endings (terminated or truncated) and resets, so that agents can learn from repeated attempts. | Done for one or many agents |
 | 4 | **Train through Schola** (US4) | Tick **Run Script On Play** on the gRPC Training Server and press Play, and Unity starts Schola's Python trainer and saves the result as an ONNX model. Developers who prefer a terminal can run `schola unity train` instead. | Done for one or many agents with Transform-based movement |
-| 5 | **Run a trained policy** (US5) | Add a `PolicyRunner` component, or use `SentisPolicy` with `SimpleStepper` and `StepperRunner` directly. A model whose names or sizes do not fit the agent is rejected with a clear message, and outputs past the action limits are clamped. | Done, both with the bundled models and with a model you train |
+| 5 | **Run a trained policy** (US5) | Add a `PolicyRunner` component, or use `SentisPolicy` with `SimpleStepper` directly. A model whose names or sizes do not fit the agent is rejected with a clear message, and outputs past the action limits are clamped. | Done, both with the bundled models and with a model you train |
 | 6 | **Set up and try the package** (US6) | Follow the [setup guide](Unity/com.amd.schola/Documentation~/setup.md), open the ready-made scenes in the Training Demo sample, and adapt them to your own project. | Done, with reach-target and Danger Zone scenes for both training and inference |
 
 A typical developer builds the agent (1 and 2), defines rewards and resets (3), trains in Python and exports an ONNX model (4), and then runs it in the game (5).
@@ -170,7 +170,7 @@ flowchart LR
     subgraph Unity["Unity (C#)"]
         Sensors["Sensors"] --> Agent["ScholaAgent"]
         Agent --> Actuators["Actuators"]
-        Agent --> Env["ScholaEnvironment or<br/>ScholaMultiAgentEnvironment"]
+        Agent --> Env["ScholaEnvironment"]
         Hooks["Reward and episode-status<br/>components"] --> Env
         Env --> Session["TrainingSession"]
         Session --> GrpcServer["GrpcTrainingServer<br/>GymService :8000"]
@@ -188,9 +188,9 @@ flowchart LR
 - **Agent layer** in `Runtime/`. `ScholaAgent` combines the readings of its sensors into one named group of observations and passes each part of an action to the matching actuator. Spaces describe the shape of the data (Box, Discrete, MultiBinary and Dict) and points hold actual values, which mirrors Schola's protocol files in `Proto/`.
 - **Episode layer** in `Runtime/Environment/`. On reset an environment puts every object back where it started. On each step it applies the actions, asks each agent's reward and episode-status components for results, and then reads fresh observations.
 - **Training layer** in `Training/`. As in Unreal, Unity hosts Schola's gRPC `GymService` itself. `GrpcTrainingServer` receives each RPC on a gRPC thread and hands it to `TrainingSession` on Unity's main thread, and Python trainers connect with Schola's existing `GrpcProtocol`, the same client they use for Unreal.
-- **Inference layer** in `Inference/` and `Runtime/Steppers/`. `PolicyRunner` sets up a `SimpleStepper` that observes, asks `SentisPolicy` to run the ONNX model with Unity's Inference Engine, and acts, once per frame through `StepperRunner`.
+- **Inference layer** in `Inference/` and `Runtime/Steppers/`. `PolicyRunner` sets up a `SimpleStepper` that observes, asks `SentisPolicy` to run the ONNX model with Unity's Inference Engine, and acts, once every **Frames Per Step** frames (every frame by default).
 
-The interfaces (`IAgent`, `ISensor`, `IActuator`, `IEnvironment`, `IMultiAgentEnvironment`, `IPolicy` and `IStepper`) follow Unreal Schola's, so someone who knows the Unreal plugin will recognise each piece. A single-agent environment is handed to training as a group of one agent named `SingleAgent`, just as in Unreal, so one training path serves both kinds of scene.
+The interfaces (`IAgent`, `ISensor`, `IActuator`, `IScholaEnvironment`, `IPolicy` and `IStepper`) follow Unreal Schola's, so someone who knows the Unreal plugin will recognise each piece. One `ScholaEnvironment` component serves one agent or many, and every agent is keyed by an id. A lone agent with no id is called `SingleAgent`, just as in Unreal, so one training path serves both kinds of scene. Only `TrainingSession` decides what happens to an agent that finishes before the others, which keeps that rule in one place.
 
 **Tech stack.** The package is C# for Unity 6000.3 and uses Unity Inference Engine 2.6.1 for ONNX models and the Unity Test Framework for tests. The Python side runs on Python 3.10 to 3.12 with Schola's gRPC, protobuf, Gymnasium, Stable-Baselines3 and RLlib support. CI runs on GitHub Actions, with GameCI for the Unity tests.
 
@@ -261,7 +261,7 @@ Both test suites also run automatically on every pull request (see [Git/GitHub w
 | Agents with the built-in `PositionSensor` and `TranslateActuator`, and Box, Discrete, MultiBinary and Dict spaces | Custom `ISensor` and `IActuator` classes on a `ScholaAgent`, because the agent only accepts the built-in sensor and actuator today |
 | Single-agent and multi-agent environments, with Unreal-style handling of agents that finish early | Training with physics between steps |
 | Training from the gRPC Training Server panel with **Run Script On Play**, or through `schola unity train` or any Schola trainer connected to Unity's gRPC port, with ONNX export | Batched inference, MultiBinary actions in `SentisPolicy`, and the interface renames AMD asked for on 3 November |
-| ONNX inference with `SentisPolicy` and `PolicyRunner`, and the steppers `SimpleStepper` and `StepperRunner` | gRPC training in a built player (IL2CPP) and on Apple Silicon Editors without Rosetta, and a Unity player project for the CI smoke-test build and run jobs |
+| ONNX inference with `SentisPolicy` and `PolicyRunner`, and `SimpleStepper` | gRPC training in a built player (IL2CPP) and on Apple Silicon Editors without Rosetta, and a Unity player project for the CI smoke-test build and run jobs |
 | The [setup guide](Unity/com.amd.schola/Documentation~/setup.md) and the Training Demo sample, with ready-made reach-target and Danger Zone scenes, two bundled models and a two-agent scene builder | Running the sample tests in CI, because CI does not import samples, and sample materials for URP or HDRP projects, since the samples are tested with the Built-In render pipeline |
 | CI with tests, formatting, `.meta`-file, manifest, codegen and PR-title checks, a release workflow and job time limits | Publishing the package automatically when `main` changes, since today it happens on version tags |
 
@@ -336,7 +336,7 @@ We forked AMD's open-source Schola repository into our course organization, and 
 
 1. **Track the work.** Each task is a card on our shared Trello board, which moves through *Backlog → Ready → In Progress → In Review → Done*. Each card has one owner and acceptance criteria taken from its user story (US1 to US6).
 2. **Branch from `main`.** Each task gets one short-lived branch named after the story or task, for example `US5-inference-stepper`, `feature/us2-apply-agent-actions` or `CICD-task8`. Nobody commits directly to `main`.
-3. **Commit with Conventional Commits,** for example `feat(unity): add StepperRunner to drive a stepper each frame`.
+3. **Commit with Conventional Commits,** for example `feat(unity): add SentisPolicy to run ONNX models`.
 4. **Open a pull request into `main`** and fill in the [PR template](.github/pull_request_template.md) with what changed, how it was tested, and the checklist. The PR **title** must start with `feat`, `fix`, `docs`, `test`, `refactor`, `build`, `chore` or `ci`, and CI checks this.
 5. **Get a teammate's review.** Every PR needs at least one reviewer who is not the author, including for AI-assisted code, and the author must be able to explain every change. Review comments are fixed on the same branch.
 6. **Pass the automated checks.** GitHub Actions runs the checks below and sums them up in one `ci-ok` job. Every job has a `timeout-minutes` limit, so a stuck job cannot use up shared CI time.

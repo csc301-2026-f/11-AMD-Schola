@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Advanced Micro Devices, Inc. All Rights Reserved.
+using System.Collections.Generic;
 using AMD.Schola.Samples.TrainingDemo.Editor;
 using NUnit.Framework;
 using UnityEditor.SceneManagement;
@@ -32,6 +33,11 @@ namespace AMD.Schola.Samples.TrainingDemo.Tests
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
         }
 
+        const string Id = ScholaEnvironment.DefaultAgentId;
+
+        AgentState Step(Point action) =>
+            m_Environment.Step(new Dictionary<string, Point> { [Id] = action })[Id];
+
         static Point Action(float x, float y, float z)
         {
             var value = new BoxPoint();
@@ -46,7 +52,7 @@ namespace AMD.Schola.Samples.TrainingDemo.Tests
         {
             Assert.That(m_Task.Episodes, Is.EqualTo(1));
             var previous = m_Task.Target.position;
-            var initial = m_Environment.Reset();
+            var initial = m_Environment.Reset()[Id];
             Assert.That(m_Task.Episodes, Is.EqualTo(2));
             Assert.That(m_Task.Target.position, Is.Not.EqualTo(previous));
             Assert.That(m_Task.Agent.position.x, Is.EqualTo(-2f));
@@ -60,7 +66,7 @@ namespace AMD.Schola.Samples.TrainingDemo.Tests
             m_Task.Agent.position = new Vector3(-0.9f, 0.25f, 0f);
             m_Task.ComputeReward(); // Establish a safe previous position.
             m_Task.Agent.position = new Vector3(0.9f, 0.25f, 0f);
-            var state = m_Environment.Step(Action(0, 0, 0));
+            var state = Step(Action(0, 0, 0));
             Assert.That(state.Terminated, Is.True);
             Assert.That(m_Task.LastResult, Is.EqualTo("Entered danger zone"));
             Assert.That(state.Reward, Is.LessThan(0));
@@ -76,7 +82,7 @@ namespace AMD.Schola.Samples.TrainingDemo.Tests
             m_Task.ComputeReward();
             m_Task.Agent.position = m_Task.Target.position + Vector3.back * 0.35f;
             m_Task.ComputeReward();
-            var state = m_Environment.Step(Action(0, 0.1f, 0.1f));
+            var state = Step(Action(0, 0.1f, 0.1f));
             Assert.That(state.Terminated, Is.True);
             Assert.That(state.Reward, Is.GreaterThan(4f));
             Assert.That(m_Task.Agent.position.y, Is.EqualTo(0.25f));
@@ -91,12 +97,12 @@ namespace AMD.Schola.Samples.TrainingDemo.Tests
         {
             AgentState state = null;
             for (var i = 0; i < 256; i++)
-                state = m_Environment.Step(Action(0, 0, 0));
+                state = Step(Action(0, 0, 0));
             Assert.That(state.Truncated, Is.True);
             Assert.That(state.Terminated, Is.False);
             m_Environment.Reset();
             m_Task.Agent.position = new Vector3(-2.85f, 0.25f, 0);
-            state = m_Environment.Step(Action(0, 0, 0));
+            state = Step(Action(0, 0, 0));
             Assert.That(state.Terminated, Is.True);
             Assert.That(m_Task.LastResult, Is.EqualTo("Left arena"));
         }
@@ -111,7 +117,7 @@ namespace AMD.Schola.Samples.TrainingDemo.Tests
             m_Task.LayoutSeed = 123;
             using (var policy = new SentisPolicy(model))
             {
-                Assert.That(policy.Init(m_Environment.Initialize()), Is.True);
+                Assert.That(policy.Init(m_Environment.Initialize()[Id]), Is.True);
                 for (var episode = 0; episode < 100; episode++)
                 {
                     m_Environment.Reset();
@@ -119,7 +125,7 @@ namespace AMD.Schola.Samples.TrainingDemo.Tests
                     {
                         var agent = m_Task.Agent.GetComponent<ScholaAgent>();
                         Assert.That(policy.Think(agent.Observe(), out var action), Is.True);
-                        m_Environment.Step(action);
+                        Step(action);
                     }
                 }
             }

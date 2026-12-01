@@ -53,7 +53,7 @@ See [training.md](training.md) for the gRPC connection, reset semantics, ports, 
 
 ## 3. Run ONNX with Python closed
 
-Stop training and Play Mode, then open `Training Demo/Scenes/ScholaInferenceDemo.unity`. It contains a **Policy Runner**, its required **Stepper Runner**, the agent, and a bundled model. It has no gRPC Training Server. Press Play: the CPU policy drives the cube toward the sphere; the status overlay and Console announce arrival and stop the runner. Stop/re-enter Play Mode to restart.
+Stop training and Play Mode, then open `Training Demo/Scenes/ScholaInferenceDemo.unity`. It contains a **Policy Runner**, the agent, and a bundled model. It has no gRPC Training Server. Press Play: the CPU policy drives the cube toward the sphere; the status overlay and Console announce arrival and stop the runner. Stop/re-enter Play Mode to restart.
 
 To use your own training output:
 

@@ -267,7 +267,6 @@ GameObject:
   - component: {fileID: 333141135}
   - component: {fileID: 333141134}
   - component: {fileID: 333141133}
-  - component: {fileID: 333141132}
   - component: {fileID: 333141131}
   - component: {fileID: 333141130}
   m_Layer: 0
@@ -308,18 +307,6 @@ MonoBehaviour:
   - {fileID: 97181467}
   m_Model: {fileID: 5022602860645237092, guid: c238572bc542f8b47bcb81ecbfe34680, type: 3}
   m_Backend: 512
---- !u!114 &333141132
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 333141129}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 899e9b0a6c79a470db02aedd0c976c3f, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: AMD.Schola.Runtime::AMD.Schola.StepperRunner
   m_FramesPerStep: 1
 --- !u!114 &333141133
 MonoBehaviour:
@@ -349,7 +336,9 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 422947cdbb414da0b391e33cd2160c82, type: 3}
   m_Name: 
   m_EditorClassIdentifier: AMD.Schola.Runtime::AMD.Schola.ScholaEnvironment
-  m_Agent: {fileID: 97181467}
+  m_Agents:
+  - Id: 
+    Agent: {fileID: 97181467}
 --- !u!4 &333141135
 Transform:
   m_ObjectHideFlags: 0

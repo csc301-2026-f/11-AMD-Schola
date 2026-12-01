@@ -105,7 +105,7 @@ namespace AMD.Schola.Samples.TrainingDemo.Editor
                 var model = AssetDatabase.LoadAssetAtPath<ModelAsset>(
                     SamplePath() + "/Models/danger_zone.onnx"
                 );
-                root.AddComponent<DangerZoneInference>().Configure(environment, agent, model);
+                root.AddComponent<DangerZoneInference>().Configure(environment, model);
             }
             else
             {

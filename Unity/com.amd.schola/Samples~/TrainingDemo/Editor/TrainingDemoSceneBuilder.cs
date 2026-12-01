@@ -111,7 +111,7 @@ namespace AMD.Schola.Samples.TrainingDemo.Editor
 
         /// <summary>
         /// Two cubes, each reaching its own target, under one
-        /// <see cref="ScholaMultiAgentEnvironment"/>. Both agents have the same spaces and
+        /// <see cref="ScholaEnvironment"/>. Both agents have the same spaces and
         /// finish on the same step, so <c>schola unity train</c> trains them as one policy.
         /// </summary>
         [MenuItem("Tools/Schola/Create Multi-Agent Training Demo Scene")]
@@ -121,7 +121,7 @@ namespace AMD.Schola.Samples.TrainingDemo.Editor
                 return;
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             var root = new GameObject("Schola Multi-Agent Training Environment");
-            var environment = root.AddComponent<ScholaMultiAgentEnvironment>();
+            var environment = root.AddComponent<ScholaEnvironment>();
             var lanes = new[] { -1.5f, 1.5f };
             var agents = new List<KeyValuePair<string, ScholaAgent>>();
             var targets = new Transform[lanes.Length];

@@ -75,9 +75,6 @@ namespace AMD.Schola.Samples.TrainingDemo
             Episodes++;
         }
 
-        // ScholaEnvironment notifies both interfaces. Randomize once, through IReward.
-        void IEpisodeStatus.OnEpisodeReset() { }
-
         float RandomLane() => (float)(m_Random.NextDouble() * 3.2 - 1.6);
 
         public float ComputeReward()

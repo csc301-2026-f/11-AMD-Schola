@@ -433,7 +433,9 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 422947cdbb414da0b391e33cd2160c82, type: 3}
   m_Name:
   m_EditorClassIdentifier: AMD.Schola.Runtime::AMD.Schola.ScholaEnvironment
-  m_Agent: {fileID: 784904786}
+  m_Agents:
+  - Id: 
+    Agent: {fileID: 784904786}
 --- !u!4 &941626072
 Transform:
   m_ObjectHideFlags: 0

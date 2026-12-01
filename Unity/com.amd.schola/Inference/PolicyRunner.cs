@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Advanced Micro Devices, Inc. All Rights Reserved.
 
+using System;
 using System.Collections.Generic;
 using Unity.InferenceEngine;
 using UnityEngine;
@@ -8,9 +9,9 @@ namespace AMD.Schola
 {
     /// <summary>
     /// Ready-made boilerplate for running a trained ONNX policy on one or more agents without
-    /// Python. Assign the agents and the model in the Inspector and enter Play Mode.
+    /// Python. Assign the agents and the model in the Inspector and enter Play Mode. Every N
+    /// frames it runs one observe, think, act cycle through a <see cref="SimpleStepper"/>.
     /// </summary>
-    [RequireComponent(typeof(StepperRunner))]
     public sealed class PolicyRunner : MonoBehaviour
     {
         [SerializeField]
@@ -22,7 +23,12 @@ namespace AMD.Schola
         [SerializeField]
         BackendType m_Backend = BackendType.CPU;
 
+        [SerializeField, Min(1)]
+        int m_FramesPerStep = 1;
+
         SentisPolicy m_Policy;
+        IStepper m_Stepper;
+        int m_FrameCounter;
 
         public IReadOnlyList<ScholaAgent> Agents => m_Agents;
 
@@ -38,14 +44,16 @@ namespace AMD.Schola
             set { m_Backend = value; }
         }
 
-        public bool IsRunning
+        /// <summary>
+        /// How many frames pass between two steps. 1 steps every frame.
+        /// </summary>
+        public int FramesPerStep
         {
-            get
-            {
-                var runner = GetComponent<StepperRunner>();
-                return m_Policy != null && runner != null && runner.IsRunning;
-            }
+            get { return m_FramesPerStep; }
+            set { m_FramesPerStep = Mathf.Max(1, value); }
         }
+
+        public bool IsRunning => m_Stepper != null;
 
         public void SetAgents(IEnumerable<ScholaAgent> agents)
         {
@@ -59,6 +67,40 @@ namespace AMD.Schola
 
         void OnDestroy()
         {
+            StopRunning();
+        }
+
+        void Update()
+        {
+            if (m_Stepper == null)
+            {
+                return;
+            }
+
+            m_FrameCounter++;
+            if (m_FrameCounter < m_FramesPerStep)
+            {
+                return;
+            }
+
+            m_FrameCounter = 0;
+
+            try
+            {
+                if (m_Stepper.Step())
+                {
+                    return;
+                }
+
+                Debug.LogError($"{nameof(PolicyRunner)} on '{name}': Step failed, stopping.", this);
+            }
+            catch (Exception e)
+            {
+                // An agent or policy threw. Log it once and stop, instead of repeating every frame.
+                Debug.LogException(e, this);
+                Debug.LogError($"{nameof(PolicyRunner)} on '{name}': Step threw, stopping.", this);
+            }
+
             StopRunning();
         }
 
@@ -102,13 +144,17 @@ namespace AMD.Schola
                 return false;
             }
 
-            if (!GetComponent<StepperRunner>().Setup(new SimpleStepper(), agents, policy))
+            var stepper = new SimpleStepper();
+            if (!stepper.Init(agents, policy))
             {
+                // SimpleStepper already logged the reason.
                 policy.Dispose();
                 return false;
             }
 
             m_Policy = policy;
+            m_Stepper = stepper;
+            m_FrameCounter = 0;
             return true;
         }
 
@@ -117,11 +163,7 @@ namespace AMD.Schola
         /// </summary>
         public void StopRunning()
         {
-            var runner = GetComponent<StepperRunner>();
-            if (runner != null)
-            {
-                runner.StopRunning();
-            }
+            m_Stepper = null;
 
             if (m_Policy != null)
             {

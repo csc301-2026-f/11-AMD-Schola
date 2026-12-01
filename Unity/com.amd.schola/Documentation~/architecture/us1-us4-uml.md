@@ -120,10 +120,9 @@ flowchart TB
 
   subgraph unityInference ["Unity Inference US5 — implemented"]
     policyRunner["PolicyRunner"]
-    runner["StepperRunner"]
     stepper["SimpleStepper"]
     policy["IPolicy / SentisPolicy"]
-    policyRunner --> runner --> stepper
+    policyRunner --> stepper
     policyRunner --> policy
     stepper --> policy
   end
@@ -820,10 +819,9 @@ classDiagram
   class PolicyRunner {
     +Agents IReadOnlyList~ScholaAgent~
     +Model ModelAsset
-    +StartRunning()
-  }
-  class StepperRunner {
+    +FramesPerStep int
     +IsRunning bool
+    +StartRunning()
   }
   class IStepper {
     <<interface>>
@@ -844,17 +842,15 @@ classDiagram
     +Act(Point)
   }
 
-  PolicyRunner --> StepperRunner : requires
   PolicyRunner ..> SentisPolicy : builds from ModelAsset
-  PolicyRunner ..> SimpleStepper : wires
+  PolicyRunner --> IStepper : steps every N frames
   SimpleStepper ..|> IStepper
-  StepperRunner ..> IStepper : drives each frame interval
   SimpleStepper ..> IPolicy : Think
   SimpleStepper ..> IAgent : Observe and Act
   SentisPolicy ..|> IPolicy
 ```
 
-`PolicyRunner` is the inspector entry: assign agents and a `ModelAsset`, enter Play Mode. It builds `SentisPolicy`, wraps agents in `SimpleStepper`, and starts `StepperRunner`.
+`PolicyRunner` is the inspector entry: assign agents and a `ModelAsset`, enter Play Mode. It builds `SentisPolicy`, wraps agents in `SimpleStepper`, and calls `Step` on it every `FramesPerStep` frames from its own `Update`. If a step fails or throws, it logs once and stops.
 
 `SentisPolicy` supports Dict spaces with **Box** observations and **Box or Discrete** actions. It does **not** support MultiBinary. `SimpleStepper` can drive many `IAgent`s with one shared `IPolicy` (inference-only multi-agent by list index, not a training multi-agent environment).
 
@@ -863,13 +859,12 @@ classDiagram
 ```mermaid
 sequenceDiagram
   participant PolicyRunner as PolicyRunner
-  participant Runner as StepperRunner
   participant Stepper as SimpleStepper
   participant Agent as IAgent
   participant Policy as SentisPolicy
 
-  Note over PolicyRunner,Policy: Start wires SentisPolicy and SimpleStepper onto StepperRunner
-  Runner ->> Stepper: Step
+  Note over PolicyRunner,Policy: Start builds SentisPolicy and SimpleStepper
+  PolicyRunner ->> Stepper: Step every N frames
   loop each living IAgent by list index
     Stepper ->> Agent: Observe
   end
@@ -879,11 +874,11 @@ sequenceDiagram
   loop each agent
     Stepper ->> Agent: Act
   end
-  Stepper -->> Runner: success or fail
+  Stepper -->> PolicyRunner: success or fail
   Note over Stepper,Policy: No reward, episode flags, Reset, or sink. Agents by list index.
 ```
 
-Sources: `Inference/PolicyRunner.cs`, `Inference/SentisPolicy.cs`, `Runtime/Steppers/SimpleStepper.cs`, `Runtime/Steppers/StepperRunner.cs`, `Runtime/Policies/IPolicy.cs`.
+Sources: `Inference/PolicyRunner.cs`, `Inference/SentisPolicy.cs`, `Runtime/Steppers/SimpleStepper.cs`, `Runtime/Policies/IPolicy.cs`.
 
 ---
 
@@ -893,7 +888,7 @@ Both loops share `IAgent.Observe` / `IAgent.Act`. Only the environment/training 
 
 | Concern | Training (US3 + US4) | Inference (US5) |
 | --- | --- | --- |
-| Entry | `TrainingServer` / `TrainingSession` or direct `ScholaEnvironment` | `PolicyRunner` / `StepperRunner` |
+| Entry | `TrainingServer` / `TrainingSession` or direct `ScholaEnvironment` | `PolicyRunner` |
 | Action source | Python trainer via bridge | `SentisPolicy.Think` |
 | Reward / terminated / truncated | Yes, via optional `IReward` / `IEpisodeStatus` | No |
 | Reset | Env `Reset` (single or multi); autoreset in `TrainingSession` | No |
@@ -1032,7 +1027,7 @@ Sources: `Source/Schola/Public/Agent/AgentInterface.h`, `Source/ScholaTraining/P
 | Python `schola.unity.bridge` | US4 | implemented | Hosts `GymService`; forwards Unity agent ids; TCP JSON ↔ proto |
 | `IPolicy` / `SentisPolicy` | US5 | implemented | Local ONNX; Box obs; Box/Discrete actions; no MultiBinary |
 | `PolicyRunner` | US5 | implemented | Inspector entry: agents + `ModelAsset` → Sentis + stepper |
-| `IStepper` / `SimpleStepper` / `StepperRunner` | US5 | implemented | Observe-think-act; no reward or reset |
+| `IStepper` / `SimpleStepper` | US5 | implemented | Observe-think-act; no reward or reset |
 | Unity-hosted `GymService` | US4 | optional | Direct gRPC / `Training/Generated/` / `-ScholaPort=`; not shipped |
 | `IMultiAgentEnvironment` | multi-agent | implemented | Mirrors Unreal `IMultiAgentScholaEnvironment`; maps keyed by agent id; omit action to keep terminal state, send action to revive |
 | `ScholaMultiAgentEnvironment` | multi-agent | implemented | Many `ScholaAgent`s by id; validates all actions before any `Act`; per-agent reward/status; on `TrainingSession` path |

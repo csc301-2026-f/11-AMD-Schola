@@ -18,10 +18,8 @@ namespace AMD.Schola.Training
     /// One endpoint owns one environment and accepts one connection at a time.
     /// </summary>
     /// <remarks>
-    /// Serves either a single-agent <see cref="ScholaEnvironment"/> or a
-    /// <see cref="ScholaMultiAgentEnvironment"/>. Assign at most one of the two fields.
-    /// With neither assigned, a <see cref="ScholaMultiAgentEnvironment"/> on this
-    /// GameObject is used, then a <see cref="ScholaEnvironment"/>.
+    /// Serves the assigned <see cref="ScholaEnvironment"/>, or the one on this GameObject
+    /// when none is assigned.
     /// </remarks>
     [DisallowMultipleComponent]
     [AddComponentMenu("Schola/Training Server")]
@@ -33,9 +31,6 @@ namespace AMD.Schola.Training
 
         [SerializeField]
         ScholaEnvironment m_Environment;
-
-        [SerializeField]
-        ScholaMultiAgentEnvironment m_MultiAgentEnvironment;
 
         [SerializeField]
         int m_Port = 8001;
@@ -95,26 +90,13 @@ namespace AMD.Schola.Training
 
         public void StartServer()
         {
-            if (m_Environment != null && m_MultiAgentEnvironment != null)
+            if (m_Environment == null)
+                m_Environment = GetComponent<ScholaEnvironment>();
+            if (m_Environment == null)
                 throw new InvalidOperationException(
-                    "Assign either Environment or Multi Agent Environment to the training "
-                        + "server, not both."
+                    "Assign a ScholaEnvironment to the training server."
                 );
-            if (m_Environment == null && m_MultiAgentEnvironment == null)
-            {
-                m_MultiAgentEnvironment = GetComponent<ScholaMultiAgentEnvironment>();
-                if (m_MultiAgentEnvironment == null)
-                    m_Environment = GetComponent<ScholaEnvironment>();
-            }
-            if (m_MultiAgentEnvironment != null)
-                StartServer(m_MultiAgentEnvironment, m_Port, m_RequestTimeoutSeconds);
-            else if (m_Environment != null)
-                StartServer(m_Environment, m_Port, m_RequestTimeoutSeconds);
-            else
-                throw new InvalidOperationException(
-                    "Assign a ScholaEnvironment or ScholaMultiAgentEnvironment to the "
-                        + "training server."
-                );
+            StartServer(m_Environment, m_Port, m_RequestTimeoutSeconds);
 
             // Passing -ScholaDisableScript on the command line overrides the setting
             if (m_RunScriptOnPlay && !IsScriptDisabledOnCommandLine() && !IsScriptRunning)
@@ -135,20 +117,8 @@ namespace AMD.Schola.Training
         }
 
         /// <summary>Start on Unity's main thread. Port zero selects an available port for tests.</summary>
-        public void StartServer(IEnvironment environment, int port, int requestTimeoutSeconds = 30)
-        {
-            if (m_Running)
-                return;
-            ValidateEndpoint(port, requestTimeoutSeconds);
-            Listen(new TrainingSession(environment), port, requestTimeoutSeconds);
-        }
-
-        /// <summary>
-        /// Start on Unity's main thread, serving every agent of a multi-agent environment.
-        /// Port zero selects an available port for tests.
-        /// </summary>
         public void StartServer(
-            IMultiAgentEnvironment environment,
+            IScholaEnvironment environment,
             int port,
             int requestTimeoutSeconds = 30
         )

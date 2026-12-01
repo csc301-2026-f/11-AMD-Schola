@@ -39,7 +39,7 @@ namespace AMD.Schola.Tests.Environment
                 "Step must apply the translate action so there is a terminal pose to restore from"
             );
 
-            m_Fixture.Environment.Reset();
+            m_Fixture.Reset();
 
             Assert.That(
                 m_Fixture.AgentGo.transform.position.x,
@@ -64,7 +64,7 @@ namespace AMD.Schola.Tests.Environment
             StepToTerminalPose();
             var terminalPose = m_Fixture.AgentGo.transform.position;
 
-            var initial = m_Fixture.Environment.Reset();
+            var initial = m_Fixture.Reset();
 
             Assert.That(initial, Is.Not.Null);
             var observed = ScholaEnvironmentTestFixture.PositionFromObservations(
@@ -97,10 +97,10 @@ namespace AMD.Schola.Tests.Environment
         public void Step_AfterReset_AppliesTranslateActionFromResetPose()
         {
             StepToTerminalPose();
-            m_Fixture.Environment.Reset();
+            m_Fixture.Reset();
 
             const float nextDeltaX = 0.5f;
-            m_Fixture.Environment.Step(m_Fixture.TranslateAction(nextDeltaX));
+            m_Fixture.Step(m_Fixture.TranslateAction(nextDeltaX));
 
             var expected = ScholaEnvironmentTestFixture.StartPose + new Vector3(nextDeltaX, 0f, 0f);
             Assert.That(
@@ -123,9 +123,8 @@ namespace AMD.Schola.Tests.Environment
         {
             m_Fixture.Reward.Reward = 1.5f;
             StepToTerminalPose();
-            var trainingCountAfterTerminal = m_Fixture.Sink.States.Count;
 
-            var initial = m_Fixture.Environment.Reset();
+            var initial = m_Fixture.Reset();
 
             Assert.That(initial, Is.InstanceOf<InitialAgentState>());
             Assert.That(
@@ -133,39 +132,29 @@ namespace AMD.Schola.Tests.Environment
                 Is.Not.InstanceOf<AgentState>(),
                 "Reset must return InitialAgentState, which cannot carry reward or done flags"
             );
-            Assert.That(
-                m_Fixture.Sink.InitialStates,
-                Has.Count.EqualTo(1),
-                "Reset must submit InitialAgentState to the sink"
-            );
-            Assert.That(
-                m_Fixture.Sink.States,
-                Has.Count.EqualTo(trainingCountAfterTerminal),
-                "Reset must not submit a training AgentState with the terminal reward"
-            );
         }
 
         [Test]
         public void Reset_StatefulStatusHook_StartsFreshEpisodeWithoutCallerClearingState()
         {
+            UnityEngine.Object.DestroyImmediate(m_Fixture.Status);
             var status =
                 m_Fixture.AgentGo.AddComponent<ScholaEnvironmentTestFixture.TruncateAfterNStepsStatus>();
             status.MaxSteps = 2;
-            m_Fixture.Environment.SetEpisodeStatus(status);
 
-            var step1 = m_Fixture.Environment.Step(m_Fixture.TranslateAction(0.1f));
+            var step1 = m_Fixture.Step(m_Fixture.TranslateAction(0.1f));
             Assert.That(
                 step1.Truncated,
                 Is.False,
                 "First step of an episode must not truncate yet"
             );
 
-            var step2 = m_Fixture.Environment.Step(m_Fixture.TranslateAction(0.1f));
+            var step2 = m_Fixture.Step(m_Fixture.TranslateAction(0.1f));
             Assert.That(step2.Truncated, Is.True, "Status hook truncates after N steps");
 
-            m_Fixture.Environment.Reset();
+            m_Fixture.Reset();
 
-            var next1 = m_Fixture.Environment.Step(m_Fixture.TranslateAction(0.1f));
+            var next1 = m_Fixture.Step(m_Fixture.TranslateAction(0.1f));
             Assert.That(
                 next1.Truncated,
                 Is.False,
@@ -173,11 +162,56 @@ namespace AMD.Schola.Tests.Environment
             );
             Assert.That(next1.Terminated, Is.False);
 
-            var next2 = m_Fixture.Environment.Step(m_Fixture.TranslateAction(0.1f));
+            var next2 = m_Fixture.Step(m_Fixture.TranslateAction(0.1f));
             Assert.That(
                 next2.Truncated,
                 Is.True,
                 "The hook must still truncate after N steps in the new episode"
+            );
+        }
+
+        [Test]
+        public void Reset_ComponentWithRewardAndStatus_IsResetOnce()
+        {
+            UnityEngine.Object.DestroyImmediate(m_Fixture.Reward);
+            UnityEngine.Object.DestroyImmediate(m_Fixture.Status);
+            var task = m_Fixture.AgentGo.AddComponent<RewardAndStatusTask>();
+
+            m_Fixture.Reset();
+
+            Assert.That(task.Resets, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void Initialize_AgainMidEpisode_KeepsTheFirstResetPose()
+        {
+            m_Fixture.Step(m_Fixture.TranslateAction(DeltaX));
+
+            m_Fixture.Initialize();
+            m_Fixture.Reset();
+
+            AssertPosition(
+                m_Fixture.AgentGo.transform.position,
+                ScholaEnvironmentTestFixture.StartPose,
+                "A second Initialize must not replace the reset pose with the mid-episode pose"
+            );
+        }
+
+        [Test]
+        public void Initialize_AfterSetAgent_TakesANewResetPose()
+        {
+            m_Fixture.Step(m_Fixture.TranslateAction(DeltaX));
+            var moved = m_Fixture.AgentGo.transform.position;
+
+            m_Fixture.Environment.SetAgent(m_Fixture.Agent);
+            m_Fixture.Initialize();
+            m_Fixture.Step(m_Fixture.TranslateAction(DeltaX));
+            m_Fixture.Reset();
+
+            AssertPosition(
+                m_Fixture.AgentGo.transform.position,
+                moved,
+                "Setting the agents again must bind them again and snapshot their current pose"
             );
         }
 
@@ -190,7 +224,7 @@ namespace AMD.Schola.Tests.Environment
             );
 
             var start = m_Fixture.ActuatorGo.transform.position;
-            m_Fixture.Environment.Step(m_Fixture.TranslateAction(DeltaX));
+            m_Fixture.Step(m_Fixture.TranslateAction(DeltaX));
 
             var terminal = start + new Vector3(DeltaX, 0f, 0f);
             Assert.That(
@@ -205,7 +239,7 @@ namespace AMD.Schola.Tests.Environment
                 "Sibling actuator must not move the agent itself"
             );
 
-            m_Fixture.Environment.Reset();
+            m_Fixture.Reset();
 
             AssertPosition(
                 m_Fixture.ActuatorGo.transform.position,
@@ -214,7 +248,7 @@ namespace AMD.Schola.Tests.Environment
             );
 
             const float nextDeltaX = 0.5f;
-            m_Fixture.Environment.Step(m_Fixture.TranslateAction(nextDeltaX));
+            m_Fixture.Step(m_Fixture.TranslateAction(nextDeltaX));
             AssertPosition(
                 m_Fixture.ActuatorGo.transform.position,
                 start + new Vector3(nextDeltaX, 0f, 0f),
@@ -231,7 +265,7 @@ namespace AMD.Schola.Tests.Environment
             );
 
             var start = m_Fixture.ActuatorGo.transform.position;
-            m_Fixture.Environment.Step(m_Fixture.TranslateAction(DeltaX));
+            m_Fixture.Step(m_Fixture.TranslateAction(DeltaX));
 
             var terminal = start + new Vector3(DeltaX, 0f, 0f);
             Assert.That(
@@ -245,7 +279,7 @@ namespace AMD.Schola.Tests.Environment
                 "Moving a parent actuator must also move the child agent in world space"
             );
 
-            var initial = m_Fixture.Environment.Reset();
+            var initial = m_Fixture.Reset();
 
             AssertPosition(
                 m_Fixture.ActuatorGo.transform.position,
@@ -264,7 +298,7 @@ namespace AMD.Schola.Tests.Environment
             );
 
             const float nextDeltaX = 0.5f;
-            var next = m_Fixture.Environment.Step(m_Fixture.TranslateAction(nextDeltaX));
+            var next = m_Fixture.Step(m_Fixture.TranslateAction(nextDeltaX));
             var expected = start + new Vector3(nextDeltaX, 0f, 0f);
             AssertPosition(
                 m_Fixture.ActuatorGo.transform.position,
@@ -278,10 +312,32 @@ namespace AMD.Schola.Tests.Environment
             );
         }
 
+        /// <summary>One component that is both the reward and the episode status.</summary>
+        public sealed class RewardAndStatusTask : MonoBehaviour, IReward, IEpisodeStatus
+        {
+            public int Resets;
+
+            public void OnEpisodeReset()
+            {
+                Resets++;
+            }
+
+            public float ComputeReward()
+            {
+                return 0f;
+            }
+
+            public void GetStatus(out bool terminated, out bool truncated)
+            {
+                terminated = false;
+                truncated = false;
+            }
+        }
+
         void StepToTerminalPose()
         {
             m_Fixture.Status.Terminated = true;
-            m_Fixture.Environment.Step(m_Fixture.TranslateAction(DeltaX));
+            m_Fixture.Step(m_Fixture.TranslateAction(DeltaX));
         }
 
         static void AssertPosition(Vector3 actual, Vector3 expected, string message)

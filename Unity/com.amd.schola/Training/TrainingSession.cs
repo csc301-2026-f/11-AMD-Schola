@@ -43,10 +43,8 @@ namespace AMD.Schola.Training
         {
             try
             {
-                if (request == null || request.version != TrainingWire.Version)
-                    throw new ArgumentException(
-                        TrainingWire.VersionMismatch(request?.version ?? 0)
-                    );
+                if (request == null)
+                    throw new ArgumentNullException(nameof(request));
                 if (request.command == "close")
                 {
                     m_Started = false;

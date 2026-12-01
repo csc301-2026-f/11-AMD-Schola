@@ -8,7 +8,7 @@ using UnityEngine;
 namespace AMD.Schola.Tests.Training
 {
     /// <summary>
-    /// Tests the command TrainingServer launches when Run Script On Play is ticked.
+    /// Tests the command GrpcTrainingServer launches when Run Script On Play is ticked.
     /// No test starts a process.
     /// </summary>
     public sealed class TrainingScriptSettingsTests
@@ -16,16 +16,26 @@ namespace AMD.Schola.Tests.Training
         [Test]
         public void Default_RunsBuiltinUnityTrainWithSystemPython()
         {
-            var script = new TrainingScriptSettings().GetLaunchableScript(8001, 30);
+            var script = new TrainingScriptSettings().GetLaunchableScript(8000, 30);
 
             Assert.That(script.ScriptUrl, Is.EqualTo("python"));
             Assert.That(
                 script.Args,
                 Is.EqualTo(
                     "-m schola.scripts.launch unity train --timesteps 10000 --seed 0 "
-                        + "--checkpoint ckpt/unity_ppo --export-onnx --unity-port 8001 --timeout 30"
+                        + "--checkpoint ckpt/unity_ppo --export-onnx --port 8000 --timeout 30"
                 )
             );
+        }
+
+        [Test]
+        public void ServerArgs_PassGymServicePortOnly()
+        {
+            var args = new TrainingScriptSettings().GetLaunchableScript(8000, 30).Args;
+
+            Assert.That(args, Does.Contain("--port 8000"));
+            Assert.That(args, Does.Not.Contain("--unity-port"));
+            Assert.That(args, Does.Not.Contain("--direct"));
         }
 
         [Test]
@@ -34,7 +44,7 @@ namespace AMD.Schola.Tests.Training
             var settings = new TrainingScriptSettings();
             settings.BuiltinSettings.OnnxPath = "My Models/cube.onnx";
 
-            var args = settings.GetLaunchableScript(8001, 30).Args;
+            var args = settings.GetLaunchableScript(8000, 30).Args;
 
             Assert.That(args, Does.Contain("--onnx-path \"My Models/cube.onnx\""));
             Assert.That(args, Does.Not.Contain("--export-onnx"));
@@ -47,7 +57,7 @@ namespace AMD.Schola.Tests.Training
             settings.BuiltinSettings.ExportFinalModelToOnnx = false;
             settings.BuiltinSettings.OnnxPath = "cube.onnx";
 
-            var args = settings.GetLaunchableScript(8001, 30).Args;
+            var args = settings.GetLaunchableScript(8000, 30).Args;
 
             Assert.That(args, Does.Not.Contain("onnx"));
         }
@@ -61,7 +71,7 @@ namespace AMD.Schola.Tests.Training
                 CondaEnvName = "schola",
             };
 
-            var script = settings.GetLaunchableScript(8001, 30);
+            var script = settings.GetLaunchableScript(8000, 30);
 
             Assert.That(Path.GetFileNameWithoutExtension(script.ScriptUrl), Is.EqualTo("conda"));
             Assert.That(
@@ -79,7 +89,7 @@ namespace AMD.Schola.Tests.Training
                 CustomPythonPath = ".venv/Scripts/python.exe",
             };
 
-            var script = settings.GetLaunchableScript(8001, 30);
+            var script = settings.GetLaunchableScript(8000, 30);
 
             Assert.That(Path.IsPathRooted(script.ScriptUrl), Is.True);
             Assert.That(script.Args, Does.StartWith("-m schola.scripts.launch unity train"));
@@ -95,7 +105,7 @@ namespace AMD.Schola.Tests.Training
                 CustomPythonPath = " \"" + python + "\" ",
             };
 
-            Assert.That(settings.GetLaunchableScript(8001, 30).ScriptUrl, Is.EqualTo(python));
+            Assert.That(settings.GetLaunchableScript(8000, 30).ScriptUrl, Is.EqualTo(python));
         }
 
         [Test]
@@ -116,7 +126,7 @@ namespace AMD.Schola.Tests.Training
             Assert.That(script.ScriptUrl, Is.EqualTo("python"));
             Assert.That(
                 script.Args,
-                Is.EqualTo("\"my train.py\" --algo ppo --verbose --unity-port 9000 --timeout 15")
+                Is.EqualTo("\"my train.py\" --algo ppo --verbose --port 9000 --timeout 15")
             );
         }
 
@@ -129,10 +139,10 @@ namespace AMD.Schola.Tests.Training
                 "train.bat"
             );
 
-            var script = settings.GetLaunchableScript(8001, 30);
+            var script = settings.GetLaunchableScript(8000, 30);
 
             Assert.That(script.ScriptUrl, Is.EqualTo(settings.CustomScriptSettings.LaunchScript));
-            Assert.That(script.Args, Is.EqualTo("--unity-port 8001 --timeout 30"));
+            Assert.That(script.Args, Is.EqualTo("--port 8000 --timeout 30"));
         }
 
         [Test]
@@ -144,12 +154,15 @@ namespace AMD.Schola.Tests.Training
         }
 
         [Test]
-        public void TrainingServer_DoesNotRunScriptByDefault()
+        public void GrpcTrainingServer_DoesNotRunScriptByDefault()
         {
             var gameObject = new GameObject("Training Server");
             try
             {
-                Assert.That(gameObject.AddComponent<TrainingServer>().RunScriptOnPlay, Is.False);
+                Assert.That(
+                    gameObject.AddComponent<GrpcTrainingServer>().RunScriptOnPlay,
+                    Is.False
+                );
             }
             finally
             {

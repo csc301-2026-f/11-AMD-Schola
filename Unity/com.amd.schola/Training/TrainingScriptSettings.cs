@@ -158,13 +158,13 @@ namespace AMD.Schola.Training
 
         /// <summary>
         /// The script and full command line to launch, including the server arguments
-        /// so the script connects to the right port.
+        /// so the script connects to Unity's GymService port.
         /// </summary>
-        public LaunchableScript GetLaunchableScript(int unityPort, int timeoutSeconds)
+        public LaunchableScript GetLaunchableScript(int port, int timeoutSeconds)
         {
             var builder = new ScriptArgBuilder();
             GenerateTrainingArgs(builder);
-            builder.AddIntArg("unity-port", unityPort);
+            builder.AddIntArg("port", port);
             builder.AddIntArg("timeout", timeoutSeconds);
 
             var script = GetBaseScript();

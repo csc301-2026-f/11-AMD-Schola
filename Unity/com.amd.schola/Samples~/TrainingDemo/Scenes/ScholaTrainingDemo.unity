@@ -284,11 +284,11 @@ MonoBehaviour:
   m_GameObject: {fileID: 333141129}
   m_Enabled: 1
   m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 14f05dbf9e93b9947aceafec7d01b1ab, type: 3}
+  m_Script: {fileID: 11500000, guid: 2365bc034bb74605a60174cc7657e5d5, type: 3}
   m_Name: 
-  m_EditorClassIdentifier: AMD.Schola.Training::AMD.Schola.Training.TrainingServer
+  m_EditorClassIdentifier: AMD.Schola.Training.Grpc::AMD.Schola.Training.GrpcTrainingServer
   m_Environment: {fileID: 0}
-  m_Port: 8001
+  m_Port: 8000
   m_RequestTimeoutSeconds: 30
 --- !u!114 &333141131
 MonoBehaviour:

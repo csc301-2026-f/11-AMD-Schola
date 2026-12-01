@@ -329,17 +329,6 @@ namespace AMD.Schola.Tests.Training
         }
 
         [Test]
-        public void UnsupportedVersion_IsRejectedNamingBothVersions()
-        {
-            var session = new TrainingSession(new Environment());
-            var response = session.Handle(new TrainingRequest { version = 1, command = "start" });
-            Assert.That(response.ok, Is.False);
-            Assert.That(response.version, Is.EqualTo(TrainingWire.Version));
-            Assert.That(response.error, Does.Contain("version 1"));
-            Assert.That(response.error, Does.Contain($"version {TrainingWire.Version}"));
-        }
-
-        [Test]
         public void MultiAgent_DefinitionAndReset_ListEveryAgentWithItsOwnSpaces()
         {
             var env = new TeamEnvironment();
@@ -746,7 +735,6 @@ namespace AMD.Schola.Tests.Training
                 JsonUtility.ToJson(session.Handle(TeamStep()))
             );
 
-            Assert.That(definition.version, Is.EqualTo(TrainingWire.Version));
             Assert.That(
                 definition.agents.Select(agent => agent.id),
                 Is.EquivalentTo(new[] { TeamEnvironment.A, TeamEnvironment.B })

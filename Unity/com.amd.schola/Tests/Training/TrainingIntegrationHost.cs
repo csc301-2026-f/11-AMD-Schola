@@ -15,7 +15,7 @@ namespace AMD.Schola.Tests.Training
     /// </summary>
     public static class TrainingIntegrationHost
     {
-        static TrainingServer s_Server;
+        static GrpcTrainingServer s_Server;
 
         [InitializeOnLoadMethod]
         static void RestoreAfterReload()
@@ -74,9 +74,9 @@ namespace AMD.Schola.Tests.Training
             var root = new GameObject("US4 integration environment");
             var agentCount = AgentCount();
             var port = int.Parse(
-                System.Environment.GetEnvironmentVariable("SCHOLA_TEST_UNITY_PORT") ?? "8001"
+                System.Environment.GetEnvironmentVariable("SCHOLA_TEST_UNITY_PORT") ?? "8000"
             );
-            var server = root.AddComponent<TrainingServer>();
+            var server = root.AddComponent<GrpcTrainingServer>();
             if (agentCount > 1)
                 StartMultiAgent(root, server, agentCount, port);
             else
@@ -95,7 +95,7 @@ namespace AMD.Schola.Tests.Training
             return Math.Max(1, int.Parse(raw));
         }
 
-        static void StartSingleAgent(GameObject root, TrainingServer server, int port)
+        static void StartSingleAgent(GameObject root, GrpcTrainingServer server, int port)
         {
             var agentObject = new GameObject("Agent");
             agentObject.transform.SetParent(root.transform);
@@ -111,7 +111,7 @@ namespace AMD.Schola.Tests.Training
 
         static void StartMultiAgent(
             GameObject root,
-            TrainingServer server,
+            GrpcTrainingServer server,
             int agentCount,
             int port
         )

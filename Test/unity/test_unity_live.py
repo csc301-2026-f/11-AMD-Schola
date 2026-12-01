@@ -2,6 +2,7 @@
 
 """Optional integration tests against TrainingIntegrationHost in a real Unity Editor.
 
+The host serves Schola's GymService over gRPC, the same contract Unreal serves.
 Start the batch host described in Documentation~/training.md, then set
 SCHOLA_TEST_UNITY_PORT. Without that explicit opt-in these tests are skipped.
 Set SCHOLA_TEST_UNITY_AGENTS=2 on the host for the multi-agent live cases.
@@ -17,7 +18,6 @@ from schola.core.protocols.protobuf.grpc_protocol import GrpcProtocol
 from schola.core.simulators.external_simulator import ExternalSimulator
 from schola.sb3.env import VecEnv
 from schola.sb3.utils import VecMergeDictActionWrapper
-from schola.unity.bridge import UnityBridgeServer
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("SCHOLA_TEST_UNITY_PORT"), reason="Real Unity host not requested"
@@ -26,16 +26,18 @@ pytestmark = pytest.mark.skipif(
 _MULTI_AGENT_HOST = os.environ.get("SCHOLA_TEST_UNITY_AGENTS") == "2"
 
 
-@pytest.fixture
-def adapter():
-    with UnityBridgeServer(int(os.environ["SCHOLA_TEST_UNITY_PORT"]), port=0) as server:
-        yield server
+def _protocol():
+    return GrpcProtocol(
+        "127.0.0.1",
+        int(os.environ["SCHOLA_TEST_UNITY_PORT"]),
+        credential_mode="insecure",
+    )
 
 
 @pytest.mark.skipif(_MULTI_AGENT_HOST, reason="Single-agent Unity host required")
-def test_real_unity_discovery_actions_terminal_observation_and_reset(adapter):
+def test_real_unity_discovery_actions_terminal_observation_and_reset():
     env = VecMergeDictActionWrapper(
-        VecEnv(ExternalSimulator(), GrpcProtocol("127.0.0.1", adapter.port))
+        VecEnv(ExternalSimulator(), _protocol())
     )
     try:
         obs = env.reset()
@@ -61,8 +63,8 @@ def test_real_unity_discovery_actions_terminal_observation_and_reset(adapter):
 
 @pytest.mark.skipif(_MULTI_AGENT_HOST, reason="Single-agent Unity host required")
 @pytest.mark.parametrize("mode", [AutoResetType.NEXT_STEP, AutoResetType.DISABLED])
-def test_real_unity_other_reset_modes(adapter, mode):
-    protocol = GrpcProtocol("127.0.0.1", adapter.port)
+def test_real_unity_other_reset_modes(mode):
+    protocol = _protocol()
     protocol.start()
     try:
         protocol.send_startup_msg(mode)
@@ -92,11 +94,11 @@ def test_real_unity_other_reset_modes(adapter, mode):
 
 
 @pytest.mark.skipif(_MULTI_AGENT_HOST, reason="Single-agent Unity host required")
-def test_real_unity_ppo_training_saves_reloadable_checkpoint(adapter, tmp_path):
+def test_real_unity_ppo_training_saves_reloadable_checkpoint(tmp_path):
     from stable_baselines3 import PPO
 
     env = VecMergeDictActionWrapper(
-        VecEnv(ExternalSimulator(), GrpcProtocol("127.0.0.1", adapter.port))
+        VecEnv(ExternalSimulator(), _protocol())
     )
     try:
         model = PPO(
@@ -121,9 +123,9 @@ def test_real_unity_ppo_training_saves_reloadable_checkpoint(adapter, tmp_path):
 
 
 @pytest.mark.skipif(not _MULTI_AGENT_HOST, reason="Two-agent Unity host not requested")
-def test_real_unity_multi_agent_shared_policy_slots(adapter):
+def test_real_unity_multi_agent_shared_policy_slots():
     env = VecMergeDictActionWrapper(
-        VecEnv(ExternalSimulator(), GrpcProtocol("127.0.0.1", adapter.port))
+        VecEnv(ExternalSimulator(), _protocol())
     )
     try:
         assert env.num_envs == 2
@@ -142,8 +144,8 @@ def test_real_unity_multi_agent_shared_policy_slots(adapter):
 
 @pytest.mark.skipif(not _MULTI_AGENT_HOST, reason="Two-agent Unity host not requested")
 @pytest.mark.parametrize("mode", [AutoResetType.NEXT_STEP, AutoResetType.DISABLED])
-def test_real_unity_multi_agent_other_reset_modes(adapter, mode):
-    protocol = GrpcProtocol("127.0.0.1", adapter.port)
+def test_real_unity_multi_agent_other_reset_modes(mode):
+    protocol = _protocol()
     protocol.start()
     try:
         protocol.send_startup_msg(mode)

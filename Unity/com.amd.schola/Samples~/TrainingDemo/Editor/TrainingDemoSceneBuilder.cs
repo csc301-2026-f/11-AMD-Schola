@@ -11,10 +11,7 @@ namespace AMD.Schola.Samples.TrainingDemo.Editor
     public static class TrainingDemoSceneBuilder
     {
         [MenuItem("Tools/Schola/Create Training Demo Scene")]
-        public static void CreateScene()
-        {
-            Create(false);
-        }
+        public static void CreateScene() => Create(false);
 
         [MenuItem("Tools/Schola/Create Inference Demo Scene")]
         public static void CreateInferenceScene() => Create(true);
@@ -97,7 +94,7 @@ namespace AMD.Schola.Samples.TrainingDemo.Editor
                     .Configure(agent.transform, target.transform, runner);
             }
             else
-                root.AddComponent<TrainingServer>();
+                root.AddComponent<GrpcTrainingServer>();
             var camera = new GameObject("Main Camera").AddComponent<Camera>();
             camera.tag = "MainCamera";
             camera.clearFlags = CameraClearFlags.SolidColor;
@@ -146,7 +143,7 @@ namespace AMD.Schola.Samples.TrainingDemo.Editor
                 team[i].Configure(agents[i].Value.transform, targets[i], team);
             environment.SetAgents(agents);
             // With no environment assigned, the server uses the one on its GameObject.
-            root.AddComponent<TrainingServer>();
+            root.AddComponent<GrpcTrainingServer>();
             AddCameraAndLight(new Vector3(0, 6, -8));
             Selection.activeGameObject = root;
             EditorSceneManager.MarkSceneDirty(root.scene);

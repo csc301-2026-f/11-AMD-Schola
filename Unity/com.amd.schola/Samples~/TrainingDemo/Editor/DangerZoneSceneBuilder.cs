@@ -109,7 +109,7 @@ namespace AMD.Schola.Samples.TrainingDemo.Editor
             }
             else
             {
-                var server = root.AddComponent<TrainingServer>();
+                var server = root.AddComponent<GrpcTrainingServer>();
                 server.ScriptSettings.BuiltinSettings.Timesteps = 100000;
                 server.ScriptSettings.BuiltinSettings.CheckpointPath = "ckpt/danger_zone";
             }

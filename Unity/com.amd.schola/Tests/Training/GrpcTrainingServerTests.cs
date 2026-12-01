@@ -95,7 +95,8 @@ namespace AMD.Schola.Tests.Training
             AssumeNativeGrpcLoads();
             Exchange(
                 server,
-                client => client.StartGymConnectorAsync(new global::Schola.GymConnectorStartRequest())
+                client =>
+                    client.StartGymConnectorAsync(new global::Schola.GymConnectorStartRequest())
             );
             var definition = Exchange(
                 server,

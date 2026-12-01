@@ -154,6 +154,16 @@ not implement it.
   `ScholaEnvironment` and `ScholaMultiAgentEnvironment` implement those as
   no-ops; randomized seeded resets require environment support. The Python seed
   still configures PPO.
+  SB3 exposes one slot per agent, but resets belong to environments. The sync
+  and async SB3 adapters use each environment's first agent-slot seed for that
+  shared reset. Per-slot options must match in Python values and types within an
+  environment; conflicting options fail before any environment resets. With
+  two agents per environment, `env.seed(7)` supplies environment seeds `7`, `9`,
+  and so on. Pending seeds/options are consumed after a successful reset.
+  Both adapters validate option-list lengths and element types in `set_options`
+  before replacing any pending settings. `None` means no options, including in
+  a list entry. Values retain their Python types until the protocol serializes
+  them; integer `1` and string `"1"` are different shared reset options.
 - Both listeners bind to loopback. One trainer owns an endpoint at a time. Pause,
   disconnection, an oversized frame or an exchange timeout produces an error;
   reconnect/start/reset to resume. Stopping Play Mode closes the listener and

@@ -2,6 +2,7 @@
 
 using AMD.Schola;
 using NUnit.Framework;
+using UnityEngine;
 
 namespace AMD.Schola.Tests.Environment
 {
@@ -42,6 +43,19 @@ namespace AMD.Schola.Tests.Environment
             var reward =
                 m_Fixture.EnvGo.AddComponent<ScholaEnvironmentTestFixture.ScriptedReward>();
             reward.Reward = 2f;
+
+            var state = m_Fixture.Step(m_Fixture.TranslateAction(0.1f));
+
+            Assert.That(state.Reward, Is.EqualTo(2f));
+        }
+
+        [Test]
+        public void Step_RewardOnASiblingOfALoneAgent_IsUsed()
+        {
+            UnityEngine.Object.DestroyImmediate(m_Fixture.Reward);
+            var rules = new GameObject("Rules");
+            rules.transform.SetParent(m_Fixture.EnvGo.transform);
+            rules.AddComponent<ScholaEnvironmentTestFixture.ScriptedReward>().Reward = 2f;
 
             var state = m_Fixture.Step(m_Fixture.TranslateAction(0.1f));
 

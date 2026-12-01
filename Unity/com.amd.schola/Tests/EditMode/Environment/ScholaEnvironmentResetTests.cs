@@ -171,6 +171,51 @@ namespace AMD.Schola.Tests.Environment
         }
 
         [Test]
+        public void Reset_ComponentWithRewardAndStatus_IsResetOnce()
+        {
+            UnityEngine.Object.DestroyImmediate(m_Fixture.Reward);
+            UnityEngine.Object.DestroyImmediate(m_Fixture.Status);
+            var task = m_Fixture.AgentGo.AddComponent<RewardAndStatusTask>();
+
+            m_Fixture.Reset();
+
+            Assert.That(task.Resets, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void Initialize_AgainMidEpisode_KeepsTheFirstResetPose()
+        {
+            m_Fixture.Step(m_Fixture.TranslateAction(DeltaX));
+
+            m_Fixture.Initialize();
+            m_Fixture.Reset();
+
+            AssertPosition(
+                m_Fixture.AgentGo.transform.position,
+                ScholaEnvironmentTestFixture.StartPose,
+                "A second Initialize must not replace the reset pose with the mid-episode pose"
+            );
+        }
+
+        [Test]
+        public void Initialize_AfterSetAgent_TakesANewResetPose()
+        {
+            m_Fixture.Step(m_Fixture.TranslateAction(DeltaX));
+            var moved = m_Fixture.AgentGo.transform.position;
+
+            m_Fixture.Environment.SetAgent(m_Fixture.Agent);
+            m_Fixture.Initialize();
+            m_Fixture.Step(m_Fixture.TranslateAction(DeltaX));
+            m_Fixture.Reset();
+
+            AssertPosition(
+                m_Fixture.AgentGo.transform.position,
+                moved,
+                "Setting the agents again must bind them again and snapshot their current pose"
+            );
+        }
+
+        [Test]
         public void Reset_AfterStep_RestoresSiblingActuatorOutsideAgentHierarchy()
         {
             m_Fixture.Dispose();
@@ -265,6 +310,28 @@ namespace AMD.Schola.Tests.Environment
                 expected,
                 "US1 observations after the next step must follow the restored parent pose"
             );
+        }
+
+        /// <summary>One component that is both the reward and the episode status.</summary>
+        public sealed class RewardAndStatusTask : MonoBehaviour, IReward, IEpisodeStatus
+        {
+            public int Resets;
+
+            public void OnEpisodeReset()
+            {
+                Resets++;
+            }
+
+            public float ComputeReward()
+            {
+                return 0f;
+            }
+
+            public void GetStatus(out bool terminated, out bool truncated)
+            {
+                terminated = false;
+                truncated = false;
+            }
         }
 
         void StepToTerminalPose()

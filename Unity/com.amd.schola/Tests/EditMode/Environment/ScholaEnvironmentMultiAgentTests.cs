@@ -266,6 +266,18 @@ namespace AMD.Schola.Tests.Environment
         }
 
         [Test]
+        public void Initialize_AgentWithoutEpisodeStatus_Warns()
+        {
+            UnityEngine.Object.DestroyImmediate(m_StatusA);
+            LogAssert.Expect(
+                LogType.Warning,
+                new Regex($"agent '{AgentAId}' has no {nameof(IEpisodeStatus)}")
+            );
+
+            m_Environment.Initialize();
+        }
+
+        [Test]
         public void Initialize_BlankIds_UseGameObjectNames()
         {
             m_Environment.SetAgents(

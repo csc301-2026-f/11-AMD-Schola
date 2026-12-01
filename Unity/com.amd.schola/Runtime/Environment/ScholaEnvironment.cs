@@ -21,7 +21,9 @@ namespace AMD.Schola
     /// <para>
     /// Each agent's <see cref="IReward"/> and <see cref="IEpisodeStatus"/> are looked up on
     /// the agent, then on its children (skipping nested agents). With exactly one agent, hooks
-    /// on this GameObject are used as a last resort.
+    /// anywhere under this GameObject are used as a last resort. With several agents, give
+    /// each agent an explicit id, since adding a second agent changes a blank id from
+    /// <see cref="DefaultAgentId"/> to the GameObject name.
     /// </para>
     /// </remarks>
     public sealed class ScholaEnvironment : MonoBehaviour, IScholaEnvironment
@@ -54,6 +56,7 @@ namespace AMD.Schola
             StringComparer.Ordinal
         );
         readonly List<TransformSnapshot> m_PoseSnapshot = new List<TransformSnapshot>();
+        Dictionary<string, InteractionDefinition> m_Definitions;
         bool m_Initialized;
 
         /// <summary>Uses <paramref name="agent"/> as the only agent.</summary>
@@ -84,8 +87,18 @@ namespace AMD.Schola
         /// agent hierarchy and its actuator transforms, and returns one
         /// <see cref="InteractionDefinition"/> per agent id.
         /// </summary>
+        /// <remarks>
+        /// Runs once. Later calls return the same definitions and keep the first pose snapshot,
+        /// so a reconnecting trainer cannot replace the reset baseline mid-episode. Call
+        /// <see cref="SetAgents"/> or <see cref="SetAgent"/> to bind the agents again.
+        /// </remarks>
         public IReadOnlyDictionary<string, InteractionDefinition> Initialize()
         {
+            if (m_Initialized)
+            {
+                return m_Definitions;
+            }
+
             BindAgents();
 
             foreach (var agent in m_Bound.Values)
@@ -108,7 +121,6 @@ namespace AMD.Schola
             }
 
             SnapshotPoses();
-            m_Initialized = true;
 
             var definitions = new Dictionary<string, InteractionDefinition>();
             foreach (var pair in m_Bound)
@@ -119,6 +131,9 @@ namespace AMD.Schola
                 );
             }
 
+            WarnAboutMissingHooks();
+            m_Definitions = definitions;
+            m_Initialized = true;
             return definitions;
         }
 
@@ -153,8 +168,14 @@ namespace AMD.Schola
             RestorePoses();
             foreach (var agent in m_Bound.Values)
             {
-                FindHook<IReward>(agent)?.OnEpisodeReset();
-                FindHook<IEpisodeStatus>(agent)?.OnEpisodeReset();
+                var reward = FindHook<IReward>(agent);
+                var status = FindHook<IEpisodeStatus>(agent);
+                reward?.OnEpisodeReset();
+                // One component often implements both interfaces and must be reset only once.
+                if (!ReferenceEquals(status, reward))
+                {
+                    status?.OnEpisodeReset();
+                }
             }
 
             foreach (var pair in m_Bound)
@@ -275,7 +296,8 @@ namespace AMD.Schola
                 if (m_Bound.ContainsKey(id))
                 {
                     throw new InvalidOperationException(
-                        $"{nameof(ScholaEnvironment)} agent id '{id}' is duplicated."
+                        $"{nameof(ScholaEnvironment)} on '{name}' has two agents with id '{id}'. "
+                            + "Give each agent a unique Id in the Agents list."
                     );
                 }
 
@@ -297,12 +319,36 @@ namespace AMD.Schola
             }
         }
 
+        void WarnAboutMissingHooks()
+        {
+            foreach (var pair in m_Bound)
+            {
+                if (FindHook<IReward>(pair.Value) == null)
+                {
+                    Debug.LogWarning(
+                        $"{nameof(ScholaEnvironment)} agent '{pair.Key}' has no {nameof(IReward)}, "
+                            + "so its reward is always 0.",
+                        pair.Value
+                    );
+                }
+
+                if (FindHook<IEpisodeStatus>(pair.Value) == null)
+                {
+                    Debug.LogWarning(
+                        $"{nameof(ScholaEnvironment)} agent '{pair.Key}' has no "
+                            + $"{nameof(IEpisodeStatus)}, so its episodes never end on their own.",
+                        pair.Value
+                    );
+                }
+            }
+        }
+
         T FindHook<T>(ScholaAgent agent)
             where T : class
         {
             return agent.GetComponent<T>()
                 ?? FindHookInChildren<T>(agent.transform)
-                ?? (m_Bound.Count == 1 ? GetComponent<T>() : null);
+                ?? (m_Bound.Count == 1 ? GetComponentInChildren<T>() : null);
         }
 
         /// <summary>

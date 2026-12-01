@@ -82,7 +82,8 @@ namespace AMD.Schola.Training
                         options.Add(option.key, option.value);
                     if (request.hasSeed)
                         m_Environment.Seed(request.seed);
-                    m_Environment.SetOptions(options);
+                    if (options.Count > 0)
+                        m_Environment.SetOptions(options);
                     return new TrainingResponse { states = Reset() };
                 }
                 if (request.command != "step")

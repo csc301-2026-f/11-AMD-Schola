@@ -57,8 +57,10 @@ without changing the setting.
 2. Add a `ScholaEnvironment` (US3) and put the agent under its GameObject, or
    assign the agent in its **Agents** list. Provide `IReward` and
    `IEpisodeStatus` on the agent (or under that agent). With a single agent they
-   may also sit on the environment's GameObject. Without them rewards remain
-   zero and that agent never finishes.
+   may sit anywhere under the environment, including its own GameObject. Without
+   them rewards remain zero and that agent never finishes, and Unity logs a
+   warning at startup. One component may implement both, and it is reset once
+   per episode.
 3. Add **Schola > Training Server** to the environment GameObject, or assign its
    **Environment** field explicitly. Default Port is **8001**.
 4. For PPO with `TranslateActuator`, set **Max Displacement** above zero, e.g.
@@ -127,7 +129,8 @@ not implement it.
   environment is stepped.
 - Startup initializes sensors/actuators and snapshots reset poses once. A reset
   is required before the first step and after an operation fails. Disconnecting
-  and reconnecting preserves the original snapshot while requiring a fresh reset.
+  and reconnecting, or restarting the Training Server, preserves the original
+  snapshot while requiring a fresh reset.
 - The environment is complete only when **every** agent has reported terminated
   or truncated. Until then a finished agent may be omitted from the action map.
   `TrainingSession` then leaves it unstepped and reports its terminal state
@@ -138,7 +141,8 @@ not implement it.
   **NEXT_STEP**: the next step ignores its actions and returns the reset state
   for every agent with zero reward and cleared flags. **DISABLED**: reject
   further steps after episode end until explicit reset.
-- Reset seeds/options are forwarded to `Seed`/`SetOptions`. The current
+- Reset seeds/options are forwarded to `Seed`/`SetOptions` (options only when
+  the request has some). The current
   `ScholaEnvironment` implements those as no-ops; randomized seeded resets require environment support. The Python seed
   still configures PPO.
   SB3 exposes one slot per agent, but resets belong to environments. The sync
@@ -165,7 +169,9 @@ not implement it.
 
 1. Add a `ScholaEnvironment` and put each `ScholaAgent` under its GameObject,
    or list them in its **Agents** field with a stable string id each. An agent
-   with no id uses its GameObject name. Put `IReward` and `IEpisodeStatus` on
+   with no id uses its GameObject name, and the one that was called
+   **SingleAgent** is renamed when a second agent is added, so set explicit ids.
+   Put `IReward` and `IEpisodeStatus` on
    each agent (or under that agent, but not under a nested agent). Hooks on the
    environment's own GameObject are ignored once there are several agents. An
    agent with no episode status never finishes, so the environment never ends.

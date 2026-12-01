@@ -233,6 +233,18 @@ namespace AMD.Schola.Tests.Training
         }
 
         [Test]
+        public void ResetWithoutOptions_DoesNotSetOptions()
+        {
+            var env = new Environment();
+            var session = new TrainingSession(env);
+            session.Handle(Request("start"));
+
+            Assert.That(session.Handle(Request("reset")).ok, Is.True);
+
+            Assert.That(env.Options, Is.Null);
+        }
+
+        [Test]
         public void OneAgentEnvironment_IsDefinedUnderItsId()
         {
             var session = new TrainingSession(new Environment());

@@ -43,7 +43,7 @@ At D3 (tag `D3`) training worked for one agent at a time and had to be started f
 - **Binary choices.** A new MultiBinary space carries on and off values as real booleans instead of zeros and ones in a Box ([#25](https://github.com/csc301-2026-f/11-AMD-Schola/pull/25)).
 - **Start training from Unity.** The Training Server can launch the Python trainer itself when you press Play, so no terminal is needed ([#31](https://github.com/csc301-2026-f/11-AMD-Schola/pull/31)).
 - **Setup guide and ready-made scenes (US6).** The Training Demo sample now ships training and inference scenes with trained models, including a harder Danger Zone task with randomized episodes, together with a full [setup guide](Unity/com.amd.schola/Documentation~/setup.md) ([#33](https://github.com/csc301-2026-f/11-AMD-Schola/pull/33)).
-- **More tests.** CI now runs 135 Unity tests, up from 76 at D3, and the Training Demo sample brings its own tests that run once it is imported.
+- **More tests.** CI now runs 141 Unity tests, up from 76 at D3, and the Training Demo sample brings its own tests that run once it is imported.
 
 How the product changed between D2 and D3 is described in [`deliverables/D3/product-evolution.md`](deliverables/D3/product-evolution.md).
 
@@ -221,7 +221,7 @@ Schola for Unity is a developer package rather than a web app, so we applied the
 | **Secure communication** | Both servers listen on `127.0.0.1` only, the gRPC server uses local credentials, one trainer connects at a time, and every exchange has a timeout. Nothing is sent over the internet. | `Training/TrainingServer.cs`, `bridge.py` |
 | **Secrets** | The repository contains no keys or passwords, and CI reads the Unity license from GitHub secrets rather than from workflow files. | [Configuration](#configuration), `.github/workflows/` |
 | **Reliability** | Scene changes run only on Unity's main thread. When an exchange fails, the Python side closes the connection so that a late reply is never mistaken for the next answer. Stopping Play Mode releases all queued work and also stops a trainer started by **Run Script On Play**. | `Training/TrainingServer.cs`, `bridge.py`, `Tests/Training/TrainingServerTests.cs` |
-| **Production-readiness** | Every GitHub Actions job has a time limit, and CI runs formatting, `.meta`-file, manifest, Unity, Python and codegen checks on every pull request. There are 135 Unity tests, and 32 Python tests for the training adapter. | `.github/workflows/`, [Run the tests](#run-the-tests) |
+| **Production-readiness** | Every GitHub Actions job has a time limit, and CI runs formatting, `.meta`-file, manifest, Unity, Python and codegen checks on every pull request. There are 141 Unity tests, and 32 Python tests for the training adapter. | `.github/workflows/`, [Run the tests](#run-the-tests) |
 | **Accessibility** | There is no end-user UI to audit with Lighthouse. The on-screen UI is limited to the sample overlays, which report arrival, success or failure in text rather than through colour alone. README images have alt text. We have not yet tested with assistive tools. | `InferenceDemoStatus.cs` and `DangerZoneTask.cs` in the Training Demo sample |
 
 There are still known limits. Training handles about one step per Unity frame, it does not advance physics between steps, and it has not been tested in a built player (IL2CPP). The full list is in [What is and is not included yet](#what-is-and-is-not-included-yet).
@@ -232,7 +232,7 @@ The package lives in [`Unity/com.amd.schola`](Unity/com.amd.schola) as `com.amd.
 
 ### Run the tests
 
-**Unity tests.** There are 135 tests, in the `AMD.Schola.Tests.EditMode` and `AMD.Schola.Tests.Training` assemblies.
+**Unity tests.** There are 141 tests, in the `AMD.Schola.Tests.EditMode` and `AMD.Schola.Tests.Training` assemblies.
 
 1. In the project's `Packages/manifest.json`, add the line below next to `dependencies`.
 

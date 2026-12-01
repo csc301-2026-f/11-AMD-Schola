@@ -345,7 +345,7 @@ classDiagram
 
 ### 3.2 Agents and ids
 
-`Initialize` decides which agents the environment runs and what each one is called. Calling it again rebinds the agents and takes a new pose snapshot.
+`Initialize` decides which agents the environment runs and what each one is called. It runs once, so calling it again returns the same definitions and keeps the first pose snapshot. Calling `SetAgent` or `SetAgents` makes the next `Initialize` bind the agents again.
 
 ```mermaid
 flowchart TD
@@ -364,6 +364,7 @@ flowchart TD
 - A lone agent with no id is called `"SingleAgent"`, the same key Unreal uses, so Python's single-agent tests and scenes keep working.
 - Scenes saved before the agent list existed still work, because their agent sits under the environment and an empty list means every agent under it.
 - `SetAgent(agent)` makes that agent the only one, and `SetAgents` replaces the whole list.
+- Adding a second agent changes a blank id from `"SingleAgent"` to the GameObject name, so multi-agent scenes should give every agent an explicit id. A duplicate id throws with a message that asks for unique ids.
 
 ### 3.3 Finding reward and episode status
 
@@ -375,12 +376,12 @@ flowchart TD
   onAgent -->|yes| use["use it"]
   onAgent -->|no| children{"on an active child, searched depth first, skipping nested ScholaAgents?"}
   children -->|yes| use
-  children -->|no| lone{"exactly one agent and the hook is on the environment's GameObject?"}
+  children -->|no| lone{"exactly one agent and the hook is anywhere under the environment?"}
   lone -->|yes| use
   lone -->|no| none["no hook, so reward is 0 and both flags are false"]
 ```
 
-With several agents, hooks on the environment's own GameObject are ignored, and `Initialize` logs a warning that asks for them to be moved onto each agent.
+With one agent, a hook anywhere under the environment is found, including on the environment's own GameObject or on a sibling of the agent. With several agents, only the agent and its children are searched, and `Initialize` logs a warning when hooks sit on the environment's own GameObject. `Initialize` also warns about each agent that has no `IReward` (its reward is always 0) or no `IEpisodeStatus` (its episodes never end on their own).
 
 ### 3.4 Step flow
 
@@ -432,7 +433,7 @@ sequenceDiagram
     Env ->> Env: RestorePoses
     loop each agent
       Env ->> Reward: OnEpisodeReset
-      Env ->> Status: OnEpisodeReset
+      Env ->> Status: OnEpisodeReset, skipped when it is the same component as Reward
     end
     loop each agent
       Env ->> Agent: Observe
@@ -445,11 +446,11 @@ Unity also calls a method named `Reset` when the component is added in the Edito
 
 ### 3.6 Behavior details
 
-- `Initialize()` inits every agent's sensors and actuators, snapshots the local poses of each agent's hierarchy plus its actuator transforms (actuators may sit on a parent or sibling), and returns `InteractionDefinition(agent.Define(), agent.DefineActionSpace())` for each id.
-- `Reset()` restores the snapshot, calls `OnEpisodeReset` on each agent's hooks and returns observations only, with no reward or done flags. The environment never resets itself after a terminal step, so the caller or `TrainingSession` autoreset has to call `Reset`.
+- `Initialize()` inits every agent's sensors and actuators, snapshots the local poses of each agent's hierarchy plus its actuator transforms (actuators may sit on a parent or sibling), and returns `InteractionDefinition(agent.Define(), agent.DefineActionSpace())` for each id. Later calls return the same definitions, so a reconnecting trainer cannot replace the snapshot mid-episode.
+- `Reset()` restores the snapshot, calls `OnEpisodeReset` once on each agent's hooks (once in total when one component is both the reward and the status) and returns observations only, with no reward or done flags. The environment never resets itself after a terminal step, so the caller or `TrainingSession` autoreset has to call `Reset`.
 - `Step()` moves only the agents in the action map. An agent that is left out is not moved, its hooks are not called and it is missing from the result.
 - The environment keeps no record of which agents have finished. `TrainingSession` does that, and the episode is complete only when every agent is terminated or truncated.
-- `Seed` and `SetOptions` are no-ops, and `AgentState.Info` stays empty.
+- `Seed` and `SetOptions` are no-ops, and `AgentState.Info` stays empty. `TrainingSession` calls `SetOptions` only when the reset request carries options, like Unreal.
 - The Python bridge forwards the agent ids Unity declares on env index `0` and does not add ids of its own.
 
 Sources: `Runtime/Environment/`, `Runtime/TrainingDataTypes/`, `Runtime/Common/InteractionDefinition.cs`, `Samples~/TrainingDemo/Runtime/`.

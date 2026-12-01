@@ -16,7 +16,8 @@ namespace AMD.Schola.Tests.Training
         {
             public bool Terminated,
                 Truncated;
-            public int Resets;
+            public int RewardResets,
+                StatusResets;
 
             public float ComputeReward() => transform.localPosition.x;
 
@@ -26,9 +27,13 @@ namespace AMD.Schola.Tests.Training
                 truncated = Truncated;
             }
 
-            public void OnEpisodeReset()
+            // The environment notifies each interface separately, even when one
+            // component implements both. Count each role, not both notifications.
+            void IReward.OnEpisodeReset() => RewardResets++;
+
+            void IEpisodeStatus.OnEpisodeReset()
             {
-                Resets++;
+                StatusResets++;
                 Terminated = Truncated = false;
             }
         }
@@ -124,6 +129,15 @@ namespace AMD.Schola.Tests.Training
                 Is.EqualTo(expected).Within(1e-5)
             );
 
+        void AssertResetCount(int env, int expected)
+        {
+            for (var slot = 0; slot < 2; slot++)
+            {
+                Assert.That(m_Episodes[env, slot].RewardResets, Is.EqualTo(expected));
+                Assert.That(m_Episodes[env, slot].StatusResets, Is.EqualTo(expected));
+            }
+        }
+
         [TestCase(0)]
         [TestCase(1)]
         [TestCase(2)]
@@ -139,7 +153,8 @@ namespace AMD.Schola.Tests.Training
                 )
             );
             Assert.That(partial.environments[0].hasInitial, Is.False);
-            Assert.That(m_Episodes[0, 0].Resets, Is.EqualTo(1));
+            AssertResetCount(0, 1);
+            AssertResetCount(1, 1);
             m_Episodes[0, 1].Truncated = true;
             var final = Good(
                 batch,
@@ -175,8 +190,8 @@ namespace AMD.Schola.Tests.Training
             );
             X(1, 0, .3f);
             X(1, 1, .3f);
-            Assert.That(m_Episodes[0, 0].Resets, Is.EqualTo(mode == 2 ? 1 : 2));
-            Assert.That(m_Episodes[1, 0].Resets, Is.EqualTo(1));
+            AssertResetCount(0, mode == 2 ? 1 : 2);
+            AssertResetCount(1, 1);
         }
 
         [Test]

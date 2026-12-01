@@ -2,29 +2,33 @@
 
 This folder contains the Unity-side training connection.
 
-**Shipped default (TCP):** `TrainingServer` runs a loopback TCP endpoint and
-dispatches requests to `TrainingSession` on Unity's main thread. The packaged
-Python adapter (`schola unity bridge` / default `schola unity train`) hosts
-Schola's gRPC `GymService` and translates to TCP JSON via `TrainingWire`
-(version 2). Unity TCP default port **8001**; adapter gRPC default **8000**.
+Unity follows Unreal's communication strategy: the engine hosts Schola's
+`GymService` in-process and Python connects with `GrpcProtocol`.
 
-**Editor gRPC (additive):** `GrpcTrainingServer` under `Training/Grpc/` hosts
-`GymService` in-process (Unreal parity) using generated sources under
-`Generated/` and Editor-only plugins under `Plugins/Grpc/`. Both gRPC assemblies
-are Editor-only so player builds keep the TCP path without native plugins.
-Default port **8000**, override with `-ScholaPort=`. Create a demo scene with
-**Tools > Schola > Create gRPC Training Demo Scene**, enter Play Mode, then:
+- `Grpc/GrpcTrainingServer.cs` is the component (Unreal: `URPCGymConnector`). It
+  listens on `127.0.0.1` with insecure credentials, default port **8000**,
+  overridden by `-ScholaPort=` exactly as in Unreal. gRPC threads only enqueue
+  work; `Update` runs at most one request per frame on the main thread.
+- `Grpc/GymServiceImpl.cs` implements `StartGymConnector`,
+  `RequestTrainingDefinition` and `UpdateState`, mapping protobuf onto
+  `TrainingSession` through `ProtoTrainingMapper`.
+- `TrainingSession.cs` drives `IMultiAgentEnvironment` (a single-agent
+  `ScholaEnvironment` is wrapped under the id `SingleAgent`) and implements
+  reset modes, episode completion and action validation. `TrainingWire.cs` holds
+  the in-memory request/response types and space/point conversions it uses.
+- `Generated/` holds C# bindings for `Proto/`; `Plugins/Grpc/` holds the
+  Grpc.Core runtime.
+
+Enter Play Mode on a scene with the component, then:
 
 ```bash
-schola unity train --direct --port 8000 --timesteps 128 --checkpoint ckpt/grpc_smoke
+schola unity train --port 8000 --timesteps 128 --checkpoint ckpt/grpc_smoke
 ```
 
-(`credential_mode=insecure`). **Run Script On Play** on `GrpcTrainingServer`
-passes `--direct` automatically. TCP is **not** removed and remains the demo
-default. Apple Silicon Editors need Rosetta (Grpc.Core ships osx-x64 only).
-
-The session speaks `IMultiAgentEnvironment` (a single-agent `ScholaEnvironment`
-is wrapped under the id `SingleAgent`). See [the training guide](../Documentation~/training.md).
+**Run Script On Play** launches the same command with the bound port. The gRPC
+assemblies are Editor-only for now, so player builds have no training server.
+Apple Silicon Editors need Rosetta (Grpc.Core ships osx-x64 only). See
+[the training guide](../Documentation~/training.md).
 
 ## Optional direct-gRPC code generation tooling
 
@@ -57,43 +61,27 @@ diff and the regeneration command. `.meta` files are checked separately by
 `--check` itself always fails when the baseline is missing. For isolated local
 generation or comparison, use `--output /path/to/directory`.
 
-## Existing player smoke-test contract (future direct-gRPC integration)
+## Player smoke-test contract (future player gRPC support)
 
-The reserved player smoke-test CI expects to start a future direct-gRPC player with:
+The reserved player smoke-test CI expects to start a player with:
 
 ```text
 SmokeTest.x86_64 -batchmode -nographics -ScholaPort=50051 -logFile ...
 ```
 
 See `.github/workflows/smoke-test.yml` (`SMOKE_PORT` / `run` job) and
-`.github/scripts/unity_smoke_test.py`.
-
-This direct-gRPC player contract is separate from the shipped TCP-plus-adapter
-implementation. The player smoke project is not provided here. Its existing CI
-jobs remain gated on that project, and must be adapted to start the Python bridge
-before they can test this implementation. The implemented adapter is exercised
-by Python adapter tests and the real-Editor tests in `Test/unity`.
-
-**Original direct-gRPC contract (match Unreal):**
-
-1. When the Unity gRPC gym connector / training server starts, parse the player
-   command line for `-ScholaPort=<int>` (same spelling and `=` form as Unreal).
-2. If the flag is present, bind the gRPC server to that port.
-3. If the flag is missing, fall back to a documented default (Unreal uses
-   `ServerSettings.Port` when parse fails).
-4. Serve Schola's existing `GymService` protocol so
-   `python .github/scripts/unity_smoke_test.py --port <port>` can connect with
-   `GrpcProtocol(..., credential_mode="insecure")` and `ExternalSimulator`
-   (no changes under `Resources/python`).
-
-**Unreal reference (do not invent a different flag name):**
-
-- `Source/ScholaProtobuf/Private/GymConnectors/gRPC/gRPCGymConnector.cpp`
-  uses `FParse::Value(..., TEXT("ScholaPort="), Port)`.
+`.github/scripts/unity_smoke_test.py`. `GrpcTrainingServer` already parses
+`-ScholaPort=` (same spelling and `=` form as Unreal's
+`FParse::Value(..., TEXT("ScholaPort="), Port)` in
+`Source/ScholaProtobuf/Private/GymConnectors/gRPC/gRPCGymConnector.cpp`), falls
+back to its **Port** field, and serves the `GymService` the smoke script connects
+to with `GrpcProtocol(..., credential_mode="insecure")` and `ExternalSimulator`.
+What remains is shipping the gRPC assemblies and native plugins in players.
 
 **Do not commit `Unity/SmokeTestProject` until:**
 
-1. This port parsing is implemented and tested locally against the smoke script, and
+1. The gRPC assemblies and native plugins load in a player build and the smoke
+   script passes against it locally, and
 2. `.github/scripts/check_meta_files.py` skips project `ProjectSettings/` and
    `Packages/` (see the AGENT TODO in that file). Otherwise `checks.yml` fails.
 

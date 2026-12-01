@@ -146,7 +146,7 @@ namespace AMD.Schola.Samples.TrainingDemo.Tests
                 yield return null;
             Assert.That(task.Successes + task.Failures, Is.GreaterThan(0));
             Assert.That(
-                Object.FindFirstObjectByType<AMD.Schola.Training.TrainingServer>(),
+                Object.FindFirstObjectByType<AMD.Schola.Training.GrpcTrainingServer>(),
                 Is.Null
             );
             Assert.That(task.Agent.position.y, Is.EqualTo(0.25f));

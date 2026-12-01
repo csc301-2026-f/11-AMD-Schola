@@ -136,15 +136,17 @@ namespace AMD.Schola.Tests.Training
                 {
                     server.StartServer(environment, 0);
                 }
+                // Every Editor platform except osx-arm64 ships a native library, so a load
+                // failure is a packaging bug rather than a reason to skip.
                 catch (DllNotFoundException error)
                 {
-                    Assert.Ignore("Native grpc_csharp_ext unavailable: " + error.Message);
+                    Assert.Fail("Native grpc_csharp_ext failed to load: " + error.Message);
                 }
                 catch (TypeInitializationException error)
                     when (error.InnerException is DllNotFoundException)
                 {
-                    Assert.Ignore(
-                        "Native grpc_csharp_ext unavailable: " + error.InnerException.Message
+                    Assert.Fail(
+                        "Native grpc_csharp_ext failed to load: " + error.InnerException.Message
                     );
                 }
 

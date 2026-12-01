@@ -70,7 +70,6 @@ namespace AMD.Schola.Training
     [Serializable]
     public sealed class TrainingRequest
     {
-        public int version = TrainingWire.Version;
         public string command;
         public int autoreset;
         public bool hasSeed;
@@ -84,7 +83,6 @@ namespace AMD.Schola.Training
     [Serializable]
     public sealed class TrainingResponse
     {
-        public int version = TrainingWire.Version;
         public bool ok = true;
         public string error;
 
@@ -102,19 +100,6 @@ namespace AMD.Schola.Training
     /// <summary>Conversions for Box, Dict, Discrete and MultiBinary types.</summary>
     public static class TrainingWire
     {
-        /// <summary>
-        /// Wire format version. Must equal <c>VERSION</c> in the Python adapter,
-        /// <c>schola/unity/bridge.py</c>. Version 2 keys every definition, action and
-        /// state by agent id.
-        /// </summary>
-        public const int Version = 2;
-        public const int MaxMessageBytes = 4 * 1024 * 1024;
-
-        public static string VersionMismatch(int received) =>
-            $"Unsupported Unity training protocol version {received}; this Unity package "
-            + $"speaks version {Version}. Update the schola Python package and the "
-            + "com.amd.schola Unity package to the same release.";
-
         public static TrainingAgentState EncodeState(string id, AgentState state) =>
             new TrainingAgentState
             {

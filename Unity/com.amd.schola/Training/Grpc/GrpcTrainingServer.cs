@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Concurrent;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Grpc.Core;
@@ -10,14 +11,17 @@ using UnityEngine;
 namespace AMD.Schola.Training
 {
     /// <summary>
-    /// Editor-hosted Schola <c>GymService</c> (Unreal parity). Keeps the existing TCP
-    /// <see cref="TrainingServer"/> path intact; trainers may connect here with
-    /// <c>GrpcProtocol(..., credential_mode="insecure")</c>.
+    /// Hosts Schola's <c>GymService</c> in-process, the way Unreal's <c>URPCGymConnector</c>
+    /// does. Trainers connect with <c>GrpcProtocol(..., credential_mode="insecure")</c>.
     /// </summary>
     /// <remarks>
     /// Default port is 8000. Pass <c>-ScholaPort=</c> on the Unity command line to override,
     /// matching Unreal. gRPC callbacks only enqueue work; environment ops run in
     /// <see cref="Update"/> / <see cref="PumpRequests"/> on the main thread.
+    /// Serves either a single-agent <see cref="ScholaEnvironment"/> or a
+    /// <see cref="ScholaMultiAgentEnvironment"/>. Assign at most one of the two fields.
+    /// With neither assigned, a <see cref="ScholaMultiAgentEnvironment"/> on this
+    /// GameObject is used, then a <see cref="ScholaEnvironment"/>.
     /// Native Grpc.Core plugins are Editor-only in v1.
     /// </remarks>
     [DisallowMultipleComponent]
@@ -71,6 +75,8 @@ namespace AMD.Schola.Training
 
         public TrainingScriptSettings ScriptSettings => m_ScriptSettings;
 
+        public bool IsScriptRunning => m_Script != null && m_Script.IsRunning;
+
         void OnEnable()
         {
             if (Application.isPlaying)
@@ -101,20 +107,22 @@ namespace AMD.Schola.Training
                         + "gRPC training server."
                 );
 
-            if (
-                m_RunScriptOnPlay
-                && !TrainingServer.IsScriptDisabledOnCommandLine()
-                && (m_Script == null || !m_Script.IsRunning)
-            )
+            // Passing -ScholaDisableScript on the command line overrides the setting
+            if (m_RunScriptOnPlay && !IsScriptDisabledOnCommandLine() && !IsScriptRunning)
             {
-                // Direct GymService: Python connects to this gRPC port (no TCP bridge).
-                m_Script = m_ScriptSettings.GetLaunchableScript(
-                    BoundPort,
-                    m_RequestTimeoutSeconds,
-                    directGrpc: true
-                );
+                m_Script = m_ScriptSettings.GetLaunchableScript(BoundPort, m_RequestTimeoutSeconds);
                 m_Script.LaunchScript();
             }
+        }
+
+        public static bool IsScriptDisabledOnCommandLine()
+        {
+            foreach (var arg in Environment.GetCommandLineArgs())
+            {
+                if (string.Equals(arg, "-ScholaDisableScript", StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            return false;
         }
 
         public void StartServer(IEnvironment environment, int port, int requestTimeoutSeconds = 30)
@@ -180,8 +188,8 @@ namespace AMD.Schola.Training
                 Ports = { new ServerPort("127.0.0.1", port, ServerCredentials.Insecure) },
             };
             m_GrpcServer.Start();
-            // Port 0 lets the OS pick; Grpc.Core exposes the bound port on the collection.
-            BoundPort = m_GrpcServer.Ports[0].BoundPort;
+            // Port 0 lets the OS pick. The collection holds bound copies of the added ports.
+            BoundPort = m_GrpcServer.Ports.Single().BoundPort;
             LastConnectionError = null;
             m_Running = true;
         }

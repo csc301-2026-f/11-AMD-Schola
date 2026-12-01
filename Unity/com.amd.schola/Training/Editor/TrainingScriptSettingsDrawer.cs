@@ -5,7 +5,7 @@ using UnityEditor;
 namespace AMD.Schola.Training.Editor
 {
     /// <summary>
-    /// Shared Inspector drawing for <see cref="TrainingScriptSettings"/> on TCP and gRPC servers.
+    /// Shared Inspector drawing for <see cref="TrainingScriptSettings"/> on the gRPC training server.
     /// </summary>
     static class TrainingScriptSettingsDrawer
     {

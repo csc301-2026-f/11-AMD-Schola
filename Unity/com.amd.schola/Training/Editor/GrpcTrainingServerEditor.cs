@@ -5,8 +5,10 @@ using UnityEditor;
 namespace AMD.Schola.Training.Editor
 {
     /// <summary>
-    /// Inspector for <see cref="GrpcTrainingServer"/>. Same Run Script On Play UX as
-    /// <see cref="TrainingServer"/>; the launched command uses <c>--direct</c>.
+    /// Inspector for <see cref="GrpcTrainingServer"/>. Greys out the script settings until Run
+    /// Script On Play is ticked and only shows the fields for the chosen script and Python
+    /// environment, the way Unreal's EditCondition and EditConditionHides do on the gRPC Gym
+    /// Connector.
     /// </summary>
     [CustomEditor(typeof(GrpcTrainingServer))]
     public sealed class GrpcTrainingServerEditor : UnityEditor.Editor
@@ -21,7 +23,7 @@ namespace AMD.Schola.Training.Editor
             EditorGUILayout.PropertyField(serializedObject.FindProperty("m_RequestTimeoutSeconds"));
             EditorGUILayout.HelpBox(
                 "Editor-hosted GymService (default port 8000). Override with -ScholaPort=. "
-                    + "Train with: schola unity train --direct --port <port>. "
+                    + "Train with: schola unity train --port <port>. "
                     + "Apple Silicon Editors need Rosetta or an osx-arm64 grpc_csharp_ext binary.",
                 MessageType.Info
             );

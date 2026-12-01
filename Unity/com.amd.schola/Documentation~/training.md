@@ -4,6 +4,31 @@ US4 connects Unity observations, actions, rewards and episode lifecycle to the
 existing Schola Python environment adapters. Users configure their environment
 and reward logic; the package supplies the communication layer.
 
+Unity talks to trainers the same way Unreal does. The **gRPC Training Server**
+(`GrpcTrainingServer`) hosts Schola's `GymService` inside the Editor, and Python
+connects to it with the same `GrpcProtocol` client it uses for Unreal. There is
+no Python adapter or second wire format in between.
+
+```mermaid
+sequenceDiagram
+  participant Py as GrpcProtocol
+  participant Srv as GrpcTrainingServer
+  participant Main as UnityMainThread
+  Py->>Srv: StartGymConnector
+  Py->>Srv: RequestTrainingDefinition
+  Py->>Srv: UpdateState_reset_or_step
+  Srv->>Main: enqueue_one_request
+  Main-->>Py: State
+```
+
+| | Unreal | Unity |
+| --- | --- | --- |
+| Hosts `GymService` | `URPCGymConnector` | `GrpcTrainingServer` |
+| Default port | **8000** | **8000** |
+| Port override | `-ScholaPort=` | `-ScholaPort=` |
+| Python client | `GrpcProtocol(..., credential_mode="insecure")` | Same |
+| Environment work | Game thread (`Tick`) | Main thread (`Update`) |
+
 ## Quick start
 
 Use Unity **6000.3.24f1** and Python **3.10–3.12**. Install `com.amd.schola`
@@ -22,35 +47,24 @@ another window has focus. In the installed Python environment, run:
 schola unity train --timesteps 10000 --checkpoint ckpt/unity_ppo --export-onnx
 ```
 
-This starts the packaged adapter automatically, trains PPO using Schola's existing
-`VecEnv` and `VecMergeDictActionWrapper`, and saves `ckpt/unity_ppo.zip`. The
-trainer rounds the requested number of timesteps up to complete 128-step rollouts.
-Ctrl+C interrupts training; a checkpoint is saved on normal completion. A
-checkpoint is an SB3 model, not a Unity inference asset; model export and loading
-belong to US5.
+This connects to Unity's `GymService` on `127.0.0.1:8000`, trains PPO using
+Schola's existing `VecEnv` and `VecMergeDictActionWrapper`, and saves
+`ckpt/unity_ppo.zip`. The trainer rounds the requested number of timesteps up to
+complete 128-step rollouts. Ctrl+C interrupts training; a checkpoint is saved on
+normal completion. A checkpoint is an SB3 model, not a Unity inference asset;
+model export and loading belong to US5.
 
-### Dual training paths
-
-| Path | Unity component | Default port | Python command |
-| --- | --- | --- | --- |
-| **TCP (default)** | `TrainingServer` | **8001** | `schola unity train` (starts the Python bridge) or `schola unity bridge` |
-| **Editor gRPC (additive)** | `GrpcTrainingServer` | **8000** (`-ScholaPort=` override) | `schola unity train --direct --port 8000` |
-
-The TCP path keeps Unity in plain C# and translates through the packaged Python
-`GymService` adapter. The Editor gRPC path hosts Schola's `GymService` in-process
-(Unreal parity) using Editor-only Grpc.Core plugins under `Plugins/Grpc/`. TCP is
-unchanged and remains the demo default. Build a gRPC scene with
-**Tools > Schola > Create gRPC Training Demo Scene**, enter Play Mode, then run
-`--direct`. On Apple Silicon, Grpc.Core 2.46.6 only ships an **osx-x64** native
-library; run the Editor under Rosetta or use a linux/windows host until an
-osx-arm64 binary is available.
+The gRPC runtime (Grpc.Core 2.46.6) ships Editor plugins for Windows x64, Linux
+x64/arm64 and macOS x64. On Apple Silicon, run the Editor under Rosetta, or use
+a Linux or Windows host, until an osx-arm64 `grpc_csharp_ext` binary is
+available. Player builds do not include a training server yet.
 
 ## Run training on Play
 
-Like Unreal's **Run Script On Play** on the gRPC Gym Connector, the **Training
-Server** can launch the trainer itself, so no terminal is needed.
+Like Unreal's **Run Script On Play** on the gRPC Gym Connector, the **gRPC
+Training Server** can launch the trainer itself, so no terminal is needed.
 
-1. Select the object with the **Training Server** and tick **Run Script On Play**.
+1. Select the object with the **gRPC Training Server** and tick **Run Script On Play**.
 2. Under **Python Env Settings**, choose the Python that has Schola installed:
    **System PATH Python Env**, **Conda Env** (enter the env name), or **Custom
    Python Path** (for example `C:/path/to/repo/.venv/Scripts/python.exe`).
@@ -63,9 +77,9 @@ Server** can launch the trainer itself, so no terminal is needed.
 
 Choose **Custom Training Script** to run your own Python file, or set **Script Type**
 to **Other** to launch any executable. Their **Args** are passed as `--Name Value`
-and **Flags** as `--Flag`. Every script also receives `--unity-port` and
-`--timeout`. Pass `-ScholaDisableScript` on the command line to skip the launch
-without changing the setting.
+and **Flags** as `--Flag`. Every script also receives `--port` (the bound
+`GymService` port) and `--timeout`. Pass `-ScholaDisableScript` on the command
+line to skip the launch without changing the setting.
 
 ## Connect an existing scene
 
@@ -74,20 +88,16 @@ without changing the setting.
    `ScholaMultiAgentEnvironment`. Provide `IReward` and `IEpisodeStatus` on each
    agent (or under that agent). Without them rewards remain zero and that agent
    never finishes.
-3. Add **Schola > Training Server** (TCP, default port **8001**) or
-   **Schola > gRPC Training Server** (Editor GymService, default port **8000**)
-   to the environment GameObject, or assign its Environment / Multi Agent
-   Environment field explicitly. Do not enable both servers on the same scene
-   unless they use different ports and you know which path the trainer will use.
+3. Add **Schola > gRPC Training Server** to the environment GameObject, or assign
+   its Environment / Multi Agent Environment field explicitly.
 4. For PPO with `TranslateActuator`, set **Max Displacement** above zero, e.g.
    **0.1**. This publishes and enforces per-axis finite bounds. Zero retains the
    existing unbounded action behavior, which the PPO convenience command rejects.
 5. Disable any deterministic sample controller or inference stepper that also
    controls these agents. Enable Run In Background and enter Play Mode.
-6. For TCP: run `schola unity train --unity-port 8001`. For Editor gRPC: run
-   `schola unity train --direct --port 8000`. Optionally set `--seed`,
-   `--timesteps`, `--checkpoint`, `--timeout` (seconds per Unity exchange),
-   `--export-onnx` and `--onnx-path`.
+6. Run `schola unity train --port 8000`. Optionally set `--seed`, `--timesteps`,
+   `--checkpoint`, `--timeout` (seconds to wait for Unity to accept the
+   connection), `--export-onnx` and `--onnx-path`.
 
 Scene changes happen only on Unity's main thread. Each network step calls the
 environment's synchronous `Step` exactly once, applying live agents' actions
@@ -98,15 +108,9 @@ that advances physics before reward and observation collection.
 
 ## Use the existing Python training tools
 
-To manage the trainer separately, keep Unity in Play Mode and run:
-
-```powershell
-schola unity bridge --unity-port 8001 --port 8000
-```
-
-The adapter exposes the existing `GymService` protobuf contract at
-`127.0.0.1:8000`, using gRPC local credentials. Connect existing Schola wrappers
-with an `ExternalSimulator` (Unity is already running):
+Keep Unity in Play Mode and connect any existing Schola wrapper to the gRPC
+Training Server, exactly as you would to a running Unreal instance, using an
+`ExternalSimulator` (Unity is already running):
 
 ```python
 from schola.core.protocols.protobuf.grpc_protocol import GrpcProtocol
@@ -115,7 +119,8 @@ from schola.sb3.env import VecEnv
 from schola.sb3.utils import VecMergeDictActionWrapper
 
 env = VecMergeDictActionWrapper(VecEnv(
-    ExternalSimulator(), GrpcProtocol("127.0.0.1", port=8000)
+    ExternalSimulator(),
+    GrpcProtocol("127.0.0.1", port=8000, credential_mode="insecure"),
 ))
 try:
     observations = env.reset()
@@ -124,12 +129,9 @@ finally:
     env.close()
 ```
 
-The adapter uses the shared `.proto` messages without modifying generated Python
-bindings. Internally it converts messages to versioned, length-prefixed UTF-8
-JSON consumed by Unity's `JsonUtility`. Flat trees preserve dictionary keys,
-shapes, optional bounds, FLOAT32 Box values and MultiBinary bools without
-recursive serialization. This adapter is part of Schola; environment authors do
-not implement it.
+Unity serves the shared `.proto` messages from `Proto/` using C# bindings
+generated into `Training/Generated/`. `GymServiceImpl` maps each RPC onto
+`TrainingSession`, the main-thread driver that steps the environment.
 
 ## Scope and lifecycle
 
@@ -139,13 +141,13 @@ not implement it.
   Run independent Unity instances/ports for independent endpoints. In-process
   vector environments are outside this implementation.
 - Supported values/spaces: **Dict**, **Box** with FLOAT32, **Discrete**, and
-  **MultiBinary** (boolean vector; wire kind `multi_binary` with `shape` /
-  `boolValues`). Unsupported types, mismatched action keys/shapes/lengths,
-  NaN/infinity, and actions outside declared bounds fail explicitly before the
-  environment is stepped.
+  **MultiBinary**. Unsupported types, mismatched action keys/shapes/lengths,
+  NaN/infinity, and actions outside declared bounds fail the RPC with a gRPC
+  error status before the environment is stepped.
 - Startup initializes sensors/actuators and snapshots reset poses once. A reset
-  is required before the first step and after an operation fails. Disconnecting
-  and reconnecting preserves the original snapshot while requiring a fresh reset.
+  is required before the first step and after an operation fails. A new
+  `StartGymConnector` (for example after the trainer reconnects) preserves the
+  original snapshot while requiring a fresh reset.
 - The environment is complete only when **every** agent has reported terminated
   or truncated. Until then a finished agent may be omitted from the action map
   and keeps its terminal state. If an action is sent for that agent, it is
@@ -169,15 +171,12 @@ not implement it.
   before replacing any pending settings. `None` means no options, including in
   a list entry. Values retain their Python types until the protocol serializes
   them; integer `1` and string `"1"` are different shared reset options.
-- Both listeners bind to loopback. One trainer owns an endpoint at a time. Pause,
-  disconnection, an oversized frame or an exchange timeout produces an error;
-  reconnect/start/reset to resume. Stopping Play Mode closes the listener and
-  releases queued work. No background thread reads or mutates Unity scene state.
-- The maximum frame size is 4 MiB. Match the component's Request Timeout Seconds
-  to the Python `--timeout` if changing it. Optimizer time between requests has
-  no idle timeout. Wire format version **2** keys every definition, action and
-  state by agent id; keep the Python package and Unity package on the same
-  release.
+- The server binds to loopback with insecure credentials, like Unreal. One
+  trainer owns an endpoint at a time. If Unity does not process a request within
+  the component's **Request Timeout Seconds**, the RPC fails with
+  `DEADLINE_EXCEEDED`; start/reset to resume. Stopping Play Mode shuts the server
+  down and releases queued work. No gRPC thread reads or mutates Unity scene
+  state.
 
 ## Multi-agent training
 
@@ -185,7 +184,7 @@ not implement it.
    stable string id. Put `IReward` and `IEpisodeStatus` on each agent (or under
    that agent, but not under a nested agent). An agent with no episode status
    never finishes, so the environment never ends.
-2. Add **Schola > Training Server** to the same GameObject, or assign its
+2. Add **Schola > gRPC Training Server** to the same GameObject, or assign its
    **Multi Agent Environment** field. Do not also assign the single-agent
    **Environment** field.
 3. For `schola unity train` (SB3), every agent must share the same observation
@@ -194,18 +193,20 @@ not implement it.
    one 128-step rollout collects 128 steps per agent. Use
    **Tools > Schola > Create Multi-Agent Training Demo Scene** for a ready
    example.
-4. When agents differ or finish at different times, run `schola unity bridge`
-   and train with RLlib's `RayEnv`, which keeps true multi-agent dicts and stops
-   sending actions for finished agents.
+4. When agents differ or finish at different times, train with RLlib's `RayEnv`
+   connected to Unity's port with
+   `GrpcProtocol("127.0.0.1", 8000, credential_mode="insecure")`. RLlib keeps
+   true multi-agent dicts and stops sending actions for finished agents.
 
 ## Verification
 
 Run Unity EditMode tests, including assembly `AMD.Schola.Tests.Training`, in Test
-Runner (covers TCP `TrainingServer` and Editor `GrpcTrainingServer`). Python
-adapter tests are in `Test/unity/test_bridge.py`; `--direct` wiring is covered by
-`Test/unity/test_direct_train.py`. The optional live tests exercise the real Unity
-TCP transport, Schola's existing gRPC client, episode boundaries, PPO updates and
-checkpoint reload.
+Runner. `GrpcTrainingServerTests` drives a real `GymService` client through
+start, definition, reset, step and close (skipped where the native gRPC library
+cannot load). Python wiring for `schola unity train` is covered by
+`Test/unity/test_train_grpc.py` and `Test/unity/test_train_export.py`. The
+optional live tests exercise the real Unity gRPC server with Schola's existing
+client, episode boundaries, PPO updates and checkpoint reload.
 
 For a batch integration host, create a dedicated Unity project that installs this
 package and lists `com.amd.schola` in the manifest's `testables`. Then run the
@@ -220,9 +221,9 @@ contains `SCHOLA_US4_READY:<port>`, run:
 python -m pytest Test/unity --confcutdir=Test/unity -n 0
 ```
 
-The integration host uses real agent, sensor, actuator, environment and training
-server components. It pumps requests through Editor updates rather than Play
-Mode and stays alive until its dedicated process is terminated. Without the
+The integration host uses real agent, sensor, actuator, environment and gRPC
+training server components. It pumps requests through Editor updates rather than
+Play Mode and stays alive until its dedicated process is terminated. Without the
 port environment variable the live tests skip. This verifies the connection and a
 short optimizer run; it does not measure task convergence or player/IL2CPP support.
 

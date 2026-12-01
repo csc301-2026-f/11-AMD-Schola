@@ -11,21 +11,12 @@ namespace AMD.Schola.Samples.TrainingDemo.Editor
     public static class TrainingDemoSceneBuilder
     {
         [MenuItem("Tools/Schola/Create Training Demo Scene")]
-        public static void CreateScene()
-        {
-            Create(false, useGrpc: false);
-        }
-
-        [MenuItem("Tools/Schola/Create gRPC Training Demo Scene")]
-        public static void CreateGrpcScene()
-        {
-            Create(false, useGrpc: true);
-        }
+        public static void CreateScene() => Create(false);
 
         [MenuItem("Tools/Schola/Create Inference Demo Scene")]
-        public static void CreateInferenceScene() => Create(true, useGrpc: false);
+        public static void CreateInferenceScene() => Create(true);
 
-        static void Create(bool inference, bool useGrpc)
+        static void Create(bool inference)
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode)
             {
@@ -34,9 +25,7 @@ namespace AMD.Schola.Samples.TrainingDemo.Editor
             }
             var path = EditorUtility.SaveFilePanelInProject(
                 "Save Schola Scene",
-                inference ? "ScholaInferenceDemo"
-                    : useGrpc ? "ScholaGrpcTrainingDemo"
-                    : "ScholaTrainingDemo",
+                inference ? "ScholaInferenceDemo" : "ScholaTrainingDemo",
                 "unity",
                 "Save under Assets."
             );
@@ -46,19 +35,13 @@ namespace AMD.Schola.Samples.TrainingDemo.Editor
             )
                 return;
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-            Populate(inference, null, useGrpc);
+            Populate(inference);
             EditorSceneManager.SaveScene(scene, path);
         }
 
         public static ScholaAgent Populate(
             bool inference,
             Unity.InferenceEngine.ModelAsset model = null
-        ) => Populate(inference, model, useGrpc: false);
-
-        public static ScholaAgent Populate(
-            bool inference,
-            Unity.InferenceEngine.ModelAsset model,
-            bool useGrpc
         )
         {
             var root = new GameObject("Schola Training Environment");
@@ -110,10 +93,8 @@ namespace AMD.Schola.Samples.TrainingDemo.Editor
                 root.AddComponent<InferenceDemoStatus>()
                     .Configure(agent.transform, target.transform, runner);
             }
-            else if (useGrpc)
-                root.AddComponent<GrpcTrainingServer>();
             else
-                root.AddComponent<TrainingServer>();
+                root.AddComponent<GrpcTrainingServer>();
             var camera = new GameObject("Main Camera").AddComponent<Camera>();
             camera.tag = "MainCamera";
             camera.clearFlags = CameraClearFlags.SolidColor;
@@ -162,7 +143,7 @@ namespace AMD.Schola.Samples.TrainingDemo.Editor
                 team[i].Configure(agents[i].Value.transform, targets[i], team);
             environment.SetAgents(agents);
             // With no environment assigned, the server uses the one on its GameObject.
-            root.AddComponent<TrainingServer>();
+            root.AddComponent<GrpcTrainingServer>();
             AddCameraAndLight(new Vector3(0, 6, -8));
             Selection.activeGameObject = root;
             EditorSceneManager.MarkSceneDirty(root.scene);

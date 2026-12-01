@@ -42,18 +42,18 @@ Use your installed Python 3.10–3.12 executable if the Windows `py` launcher is
 Open `Training Demo/Scenes/ScholaTrainingDemo.unity`. Enable **Run In Background** in Player settings, wait for compilation to finish, then enter Play Mode. The scene waits for Python actions. Run:
 
 ```powershell
-schola unity train --unity-port 8001 --seed 0 --timesteps 10000 --checkpoint ckpt/unity_ppo --export-onnx
+schola unity train --port 8000 --seed 0 --timesteps 10000 --checkpoint ckpt/unity_ppo --export-onnx
 ```
 
 The cube receives bounded actions in `[-0.1, 0.1]` on each axis. Progress earns reward; arrival within 0.2 units terminates the episode; 128 steps truncate it. Reset restores the starting poses. The scene can move quickly because each training request advances a synchronous environment step, not a physics interval.
 
 On normal completion expect `ckpt/unity_ppo.zip` (SB3 checkpoint) and `ckpt/unity_ppo.onnx` (Unity inference model), plus terminal save/export messages. PPO completes 128-step rollouts, so actual timesteps can exceed the requested total. A short run verifies the pipeline; learning quality is not guaranteed. Allow training to finish before stopping Play Mode. Ctrl+C interrupts training and is not a checkpoint-save guarantee.
 
-See [training.md](training.md) for bridge lifecycle, reset semantics, ports, and supported spaces.
+See [training.md](training.md) for the gRPC connection, reset semantics, ports, and supported spaces.
 
 ## 3. Run ONNX with Python closed
 
-Stop training and Play Mode, then open `Training Demo/Scenes/ScholaInferenceDemo.unity`. It contains a **Policy Runner**, its required **Stepper Runner**, the agent, and a bundled model. It has no Training Server. Press Play: the CPU policy drives the cube toward the sphere; the status overlay and Console announce arrival and stop the runner. Stop/re-enter Play Mode to restart.
+Stop training and Play Mode, then open `Training Demo/Scenes/ScholaInferenceDemo.unity`. It contains a **Policy Runner**, its required **Stepper Runner**, the agent, and a bundled model. It has no gRPC Training Server. Press Play: the CPU policy drives the cube toward the sphere; the status overlay and Console announce arrival and stop the runner. Stop/re-enter Play Mode to restart.
 
 To use your own training output:
 
@@ -77,13 +77,13 @@ Duplicate the appropriate scene before editing. Replace Agent's visual or wire y
 | Translate Actuator | Action Key `translate`; Max Displacement `0.1` for training/inference |
 | Schola Environment | Agent reference; Training Demo Task beneath the environment supplies reward and episode status |
 | Training Demo Task | Agent and Target transforms; customize progress reward, arrival distance, and maximum steps here |
-| Training Server | Training scene only; environment on the same object; port `8001` |
+| gRPC Training Server | Training scene only; environment on the same object; port `8000` |
 | Policy Runner | Inference scene only; agent list and matching ONNX model; CPU backend |
 
 
 Keep keys unique and preserve input/output shapes when reusing a model. Adding sensors, changing action dimensions, or changing the task requires a matching policy and usually retraining. The current agent lists accept PositionSensor and TranslateActuator specifically; arbitrary ISensor/IActuator implementations require extending those APIs.
 
-Only one controller may send actions to an agent. Disable Training Server when using Policy Runner. Transform movement does not provide collision response or advance Rigidbody physics. Use a physics-aware stepper/actuator for physics tasks. Changing only the render mesh preserves the observation/action contract; changing units, bounds, coordinate conventions, rewards, or reset logic changes the learning problem.
+Only one controller may send actions to an agent. Disable the gRPC Training Server when using Policy Runner. Transform movement does not provide collision response or advance Rigidbody physics. Use a physics-aware stepper/actuator for physics tasks. Changing only the render mesh preserves the observation/action contract; changing units, bounds, coordinate conventions, rewards, or reset logic changes the learning problem.
 
 ## Troubleshooting
 
@@ -92,7 +92,7 @@ Only one controller may send actions to an agent. Disable Training Server when u
 | Sample missing | Import Training Demo under AMD Schola's Samples; refresh a cached Git package revision if necessary. |
 | Scripts from an older sample | Back up customizations and reimport; package updates do not update Assets copies. |
 | Pink materials | Use Built-In for the baseline or assign pipeline-compatible materials. |
-| Connection timeout | Enter Play Mode first, enable Run In Background, match `--unity-port` to Training Server, and check Console. |
+| Connection timeout | Enter Play Mode first, enable Run In Background, match `--port` to the gRPC Training Server's port, and check Console. On Apple Silicon, run the Editor under Rosetta so the gRPC plugin loads. |
 | Port in use | Stop the other trainer/scene, or change the server port and matching CLI argument. |
 | PPO rejects action bounds | Set Max Displacement above zero; the training sample uses 0.1. |
 | No model / incompatible model | Assign an ONNX ModelAsset; check keys, shapes, bounds, and exported policy compatibility. |

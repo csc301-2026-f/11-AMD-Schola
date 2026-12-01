@@ -22,7 +22,7 @@ py -3.12 -m venv .venv
 ## Train through the Unity Inspector
 
 1. Stop Play Mode and select **Schola Danger Zone Environment** in the Hierarchy.
-2. In **Training Server**, keep Port = 8001 and enable **Run Script On Play**.
+2. In **gRPC Training Server**, keep Port = 8000 and enable **Run Script On Play**.
 3. Choose Script Type = Python, Env Type = Custom Python Path, and set Custom Python Path to the full path of your `.venv/Scripts/python.exe`.
 4. Choose Python Script Type = Builtin Schola Unity Training Script.
 5. Set Timesteps = 100000, Seed = 0, Checkpoint Path = `ckpt/danger_zone`, and enable Export Final Model To Onnx. Leave Onnx Path empty.
@@ -34,7 +34,7 @@ The shipped scene leaves Run Script On Play unchecked so you can choose your Pyt
 To launch from a terminal instead, keep Run Script On Play unchecked, enter Play Mode, and run from the repository root:
 
 ```powershell
-.\.venv\Scripts\schola.exe unity train --unity-port 8001 --seed 0 --timesteps 100000 --checkpoint ckpt/danger_zone --export-onnx
+.\.venv\Scripts\schola.exe unity train --port 8000 --seed 0 --timesteps 100000 --checkpoint ckpt/danger_zone --export-onnx
 ```
 
 ## Run the trained model
@@ -55,7 +55,7 @@ The builder assigns these references for you. For a scene assembled by hand:
 
 | Object/component | Configuration |
 | --- | --- |
-| Root | Schola Environment, Danger Zone Task, and Training Server for training |
+| Root | Schola Environment, Danger Zone Task, and gRPC Training Server for training |
 | Agent | Position Sensor key `agent_position`, Translate Actuator key `translate` with Max Displacement 0.1, and Schola Agent |
 | Target | Position Sensor key `target_position` |
 | Danger Zone | Position Sensor key `danger_position`, at (0, 0.02, 0) |
@@ -74,7 +74,7 @@ Layout Seed controls the sample's deterministic random layout sequence. The UI's
 
 - `DangerZoneTask.cs` implements rewards, swept danger detection, planar projection, randomized resets, counters, and HUD. Its explicit episode-status reset hook avoids randomizing twice when ScholaEnvironment notifies both interfaces.
 - `DangerZoneInference.cs` uses the existing SentisPolicy and ScholaEnvironment.Step/Reset APIs for policy execution and automatic episode cycling.
-- `DangerZoneSceneBuilder.cs` builds the training/inference scenes and persistent colored materials. Training uses the existing Training Server UI and Python command.
+- `DangerZoneSceneBuilder.cs` builds the training/inference scenes and persistent colored materials. Training uses the gRPC Training Server UI and Python command.
 - `DangerZoneTests.cs` covers reset behavior, observations, swept hazard entry, success, projection, bounds, and truncation.
 - The sample runtime assembly references Unity.InferenceEngine for ModelAsset. Scene, material, script metadata and model assets preserve Unity references.
 

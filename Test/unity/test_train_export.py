@@ -2,8 +2,6 @@
 
 """Tests schola unity train --export-onnx without Unity, using a fake Unity connection."""
 
-import contextlib
-
 import gymnasium as gym
 import numpy as np
 import onnx
@@ -13,7 +11,6 @@ from stable_baselines3.common.vec_env import DummyVecEnv
 
 import schola.core.protocols.protobuf.grpc_protocol as grpc_protocol
 import schola.sb3.env as sb3_env
-import schola.unity.bridge as bridge
 from schola.scripts.unity import train
 
 
@@ -44,11 +41,6 @@ class _ReachTarget(gym.Env):
 # Replaces the Unity connection with _ReachTarget so train runs without Unity.
 @pytest.fixture
 def fake_unity(monkeypatch):
-    @contextlib.contextmanager
-    def fake_bridge(unity_port, port=0, timeout=30):
-        yield type("Adapter", (), {"port": 0})()
-
-    monkeypatch.setattr(bridge, "UnityBridgeServer", fake_bridge)
     monkeypatch.setattr(grpc_protocol, "GrpcProtocol", lambda *args, **kwargs: None)
     monkeypatch.setattr(sb3_env, "VecEnv", lambda *args: DummyVecEnv([_ReachTarget]))
 

@@ -30,7 +30,7 @@ Jump to [About](#about-this-project) · [What's new in D4](#whats-new-in-d4) · 
 
 **Who it is for.** It is for Unity game developers and RL researchers who use, or want to use, Schola's Python training tools. You do not need to know reinforcement learning to try the demo.
 
-**What already existed and what we built.** AMD's Schola already had the Unreal Engine plugin in `Source/`, the shared protocol files in `Proto/`, and the Python package in `Resources/python/` with its Gymnasium, Stable-Baselines3 and RLlib wrappers. Our team built the Unity package in [`Unity/com.amd.schola`](Unity/com.amd.schola), the Python adapter that lets those existing wrappers talk to Unity (`Resources/python/schola/unity/` and the `schola unity` commands), the Unity and adapter tests, and the CI and release workflows in [`.github/workflows/`](.github/workflows/).
+**What already existed and what we built.** AMD's Schola already had the Unreal Engine plugin in `Source/`, the shared protocol files in `Proto/`, and the Python package in `Resources/python/` with its Gymnasium, Stable-Baselines3 and RLlib wrappers. Our team built the Unity package in [`Unity/com.amd.schola`](Unity/com.amd.schola), the `schola unity` commands that connect those existing wrappers to Unity over Schola's gRPC `GymService` (`Resources/python/schola/scripts/unity.py`), the Unity and Python tests, and the CI and release workflows in [`.github/workflows/`](.github/workflows/).
 
 **Where we are.** Both halves of the workflow work. One agent or a whole group of agents can be **trained** from Unity through Schola's Python tools, and the resulting model can then be **run inside Unity** with no Python. Course planning documents live in [`deliverables/`](deliverables/).
 
@@ -41,7 +41,7 @@ At D3 (tag `D3`) training worked for one agent at a time and had to be started f
 - **Several agents in one scene.** `ScholaMultiAgentEnvironment` runs any number of agents, each under its own id, and applies every agent's action before any agent observes ([#28](https://github.com/csc301-2026-f/11-AMD-Schola/pull/28)). `schola unity train` can train these scenes, and the Training Demo sample now includes a two-agent scene ([#32](https://github.com/csc301-2026-f/11-AMD-Schola/pull/32)).
 - **Finished agents behave as they do in Unreal.** An agent that finishes early stops moving and keeps reporting its last state, the episode ends only when every agent is done, and an action sent to a finished agent brings it back. This holds in all three of Schola's reset modes ([#32](https://github.com/csc301-2026-f/11-AMD-Schola/pull/32)).
 - **Binary choices.** A new MultiBinary space carries on and off values as real booleans instead of zeros and ones in a Box ([#25](https://github.com/csc301-2026-f/11-AMD-Schola/pull/25)).
-- **Start training from Unity.** The Training Server can launch the Python trainer itself when you press Play, so no terminal is needed ([#31](https://github.com/csc301-2026-f/11-AMD-Schola/pull/31)).
+- **Start training from Unity.** The gRPC Training Server can launch the Python trainer itself when you press Play, so no terminal is needed ([#31](https://github.com/csc301-2026-f/11-AMD-Schola/pull/31)).
 - **Setup guide and ready-made scenes (US6).** The Training Demo sample now ships training and inference scenes with trained models, including a harder Danger Zone task with randomized episodes, together with a full [setup guide](Unity/com.amd.schola/Documentation~/setup.md) ([#33](https://github.com/csc301-2026-f/11-AMD-Schola/pull/33)).
 - **More tests.** CI now runs 136 Unity tests, up from 76 at D3, and the Training Demo sample brings its own tests that run once it is imported.
 
@@ -111,8 +111,8 @@ This is the main workflow. You train a cube to reach a ball, save what it learne
 1. Open `Scenes/ScholaTrainingDemo.unity`. It holds a cube called `Agent`, a ball called `Target`, a camera, a light, and the training components. You can rebuild it at any time with **Tools → Schola → Create Training Demo Scene**.
 2. In **Edit → Project Settings → Player**, turn on **Run In Background** so that training keeps going when Unity is not the focused window.
 
-**Step 2. Train from the Training Server panel.** Everything is set in the Inspector, so no terminal is needed. The screenshot above shows the same panel on the Danger Zone scene.
-1. Select the `Schola Training Environment` object and find its **Training Server** component in the Inspector. Tick **Run Script On Play**.
+**Step 2. Train from the gRPC Training Server panel.** Everything is set in the Inspector, so no terminal is needed. The screenshot above shows the same panel on the Danger Zone scene.
+1. Select the `Schola Training Environment` object and find its **gRPC Training Server** component in the Inspector. Tick **Run Script On Play**.
 2. Under **Python Env Settings**, set **Env Type** to **Custom Python Path**, and paste the path you copied in step 5 of [Install](#install) into **Custom Python Path**.
 3. Leave **Python Script Type** on **Builtin Schola Unity Training Script** and **Timesteps** on 10000. Keep **Export Final Model To Onnx** ticked, and set **Onnx Path** to `Assets/Models/cube.onnx` so that the model is saved inside your project.
 4. Press **Play**. Unity starts the Python trainer by itself, the cube starts moving while it learns, and the Console shows the training output with a `[Schola script]` prefix. When training finishes, the Console shows `Saved Unity policy to ckpt/unity_ppo` and `Exported ONNX policy to Assets/Models/cube.onnx`. Both paths are relative to the Unity project folder, so the checkpoint lands in a `ckpt` folder next to `Assets`. Stopping Play Mode early also stops the trainer.
@@ -125,9 +125,9 @@ This is the main workflow. You train a cube to reach a ball, save what it learne
 ### 3. Train several agents at once
 
 1. Choose **Tools → Schola → Create Multi-Agent Training Demo Scene** and save the scene. It builds two cubes, each with its own ball, under one `ScholaMultiAgentEnvironment`.
-2. Turn on **Run In Background**, set up the scene's **Training Server** exactly as in step 2 of flow 2, and press **Play**.
+2. Turn on **Run In Background**, set up the scene's **gRPC Training Server** exactly as in step 2 of flow 2, and press **Play**.
 
-Both cubes share one policy while they train. This works because they see and act in the same way and their episodes end on the same step. When agents differ, or finish at different times, train them with RLlib through `schola unity bridge` as described in the [training guide](Unity/com.amd.schola/Documentation~/training.md#multi-agent-training).
+Both cubes share one policy while they train. This works because they see and act in the same way and their episodes end on the same step. When agents differ, or finish at different times, train them with RLlib connected to Unity's gRPC port as described in the [training guide](Unity/com.amd.schola/Documentation~/training.md#multi-agent-training).
 
 Keep in mind that training handles about one step per Unity frame, so it is slow, and that it moves objects directly instead of simulating physics. More options and limits are in the [training guide](Unity/com.amd.schola/Documentation~/training.md).
 
@@ -137,13 +137,11 @@ There are no API keys or accounts to set up. The settings below are the only one
 
 | Setting | Default | Where to change it |
 | --- | --- | --- |
-| Unity TCP training server port | `8001`, loopback only | **Port** on the **Training Server** component, and `--unity-port` on the command |
-| Editor gRPC GymService port | `8000`, loopback only (`GrpcTrainingServer`) | **Port** / `-ScholaPort=`, and `schola unity train --direct --port` |
-| Python adapter port | `8000` for `schola unity bridge` (`schola unity train` picks a free port) | `--port` on `schola unity bridge` |
-| Request timeout | 30 seconds | **Request Timeout Seconds** on the Training Server or gRPC Training Server, and `--timeout` on the command |
-| Launch the trainer on Play | Off | **Run Script On Play** and **Python Env Settings** on the Training Server (or gRPC Training Server, which passes `--direct`) |
-| Training length and seed | 10000 timesteps and seed 0 | **Timesteps** and **Seed** on the Training Server, or `--timesteps` and `--seed` on the command |
-| Model files | `ckpt/unity_ppo.zip` and `ckpt/unity_ppo.onnx` | **Checkpoint Path** and **Onnx Path** on the Training Server, or `--checkpoint` and `--onnx-path` on the command |
+| gRPC `GymService` port | `8000`, loopback only, same as Unreal | **Port** on the **gRPC Training Server** component or `-ScholaPort=` on the Unity command line, and `--port` on the command |
+| Request timeout | 30 seconds | **Request Timeout Seconds** on the gRPC Training Server, and `--timeout` on the command |
+| Launch the trainer on Play | Off | **Run Script On Play** and **Python Env Settings** on the gRPC Training Server |
+| Training length and seed | 10000 timesteps and seed 0 | **Timesteps** and **Seed** on the gRPC Training Server, or `--timesteps` and `--seed` on the command |
+| Model files | `ckpt/unity_ppo.zip` and `ckpt/unity_ppo.onnx` | **Checkpoint Path** and **Onnx Path** on the gRPC Training Server, or `--checkpoint` and `--onnx-path` on the command |
 | CI secrets (maintainers only) | `UNITY_LICENSE`, `UNITY_EMAIL` and `UNITY_PASSWORD` | GitHub repository secrets, and their values are never committed |
 
 ## Key use cases
@@ -155,7 +153,7 @@ Everything is built around one loop that repeats while the game runs. Sensors **
 | 1 | **Define what an agent sees** (US1) | Add a `ScholaAgent` and sensors such as `PositionSensor`. Observations are read fresh from the scene each time and keep a consistent format. | Done |
 | 2 | **Apply an agent's actions** (US2) | Add actuators such as `TranslateActuator`. Valid actions move the object, and invalid actions are rejected with a clear error. | Done |
 | 3 | **Control training episodes** (US3) | Use `ScholaEnvironment` for one agent, or `ScholaMultiAgentEnvironment` for several, to report rewards, episode endings (terminated or truncated) and resets, so that agents can learn from repeated attempts. | Done for one or many agents |
-| 4 | **Train through Schola** (US4) | Tick **Run Script On Play** on the Training Server and press Play, and Unity starts Schola's Python trainer and saves the result as an ONNX model. Developers who prefer a terminal can run `schola unity train` instead. | Done for one or many agents with Transform-based movement |
+| 4 | **Train through Schola** (US4) | Tick **Run Script On Play** on the gRPC Training Server and press Play, and Unity starts Schola's Python trainer and saves the result as an ONNX model. Developers who prefer a terminal can run `schola unity train` instead. | Done for one or many agents with Transform-based movement |
 | 5 | **Run a trained policy** (US5) | Add a `PolicyRunner` component, or use `SentisPolicy` with `SimpleStepper` and `StepperRunner` directly. A model whose names or sizes do not fit the agent is rejected with a clear message, and outputs past the action limits are clamped. | Done, both with the bundled models and with a model you train |
 | 6 | **Set up and try the package** (US6) | Follow the [setup guide](Unity/com.amd.schola/Documentation~/setup.md), open the ready-made scenes in the Training Demo sample, and adapt them to your own project. | Done, with reach-target and Danger Zone scenes for both training and inference |
 
@@ -175,24 +173,21 @@ flowchart LR
         Agent --> Env["ScholaEnvironment or<br/>ScholaMultiAgentEnvironment"]
         Hooks["Reward and episode-status<br/>components"] --> Env
         Env --> Session["TrainingSession"]
-        Session --> Server["TrainingServer TCP :8001"]
-        Session --> GrpcServer["GrpcTrainingServer :8000<br/>(Editor optional)"]
+        Session --> GrpcServer["GrpcTrainingServer<br/>GymService :8000"]
         Model[("ONNX model")] --> Runner["PolicyRunner + SentisPolicy"]
         Runner --> Agent
     end
     subgraph Python["Python (Schola)"]
-        Bridge["bridge.py adapter"] --> Gym["Schola gRPC GymService"]
-        Gym --> Trainer["Stable-Baselines3 PPO or RLlib"]
+        Client["GrpcProtocol client"] --> Trainer["Stable-Baselines3 PPO or RLlib"]
         Trainer --> Export["ONNX export"]
     end
-    Server <-->|"versioned JSON, this machine only"| Bridge
-    GrpcServer <-->|"direct GymService insecure"| Trainer
+    GrpcServer <-->|"gRPC GymService, this machine only"| Client
     Export -.-> Model
 ```
 
 - **Agent layer** in `Runtime/`. `ScholaAgent` combines the readings of its sensors into one named group of observations and passes each part of an action to the matching actuator. Spaces describe the shape of the data (Box, Discrete, MultiBinary and Dict) and points hold actual values, which mirrors Schola's protocol files in `Proto/`.
 - **Episode layer** in `Runtime/Environment/`. On reset an environment puts every object back where it started. On each step it applies the actions, asks each agent's reward and episode-status components for results, and then reads fresh observations.
-- **Training layer** in `Training/` and `Resources/python/schola/unity/`. `TrainingServer` (TCP, default) receives requests on a background thread but hands each one to `TrainingSession` on Unity's main thread. The Python adapter offers Schola's existing gRPC `GymService` over JSON. Optionally, Editor-only `GrpcTrainingServer` hosts `GymService` in-process for `schola unity train --direct`.
+- **Training layer** in `Training/`. As in Unreal, Unity hosts Schola's gRPC `GymService` itself. `GrpcTrainingServer` receives each RPC on a gRPC thread and hands it to `TrainingSession` on Unity's main thread, and Python trainers connect with Schola's existing `GrpcProtocol`, the same client they use for Unreal.
 - **Inference layer** in `Inference/` and `Runtime/Steppers/`. `PolicyRunner` sets up a `SimpleStepper` that observes, asks `SentisPolicy` to run the ONNX model with Unity's Inference Engine, and acts, once per frame through `StepperRunner`.
 
 The interfaces (`IAgent`, `ISensor`, `IActuator`, `IEnvironment`, `IMultiAgentEnvironment`, `IPolicy` and `IStepper`) follow Unreal Schola's, so someone who knows the Unreal plugin will recognise each piece. A single-agent environment is handed to training as a group of one agent named `SingleAgent`, just as in Unreal, so one training path serves both kinds of scene.
@@ -219,12 +214,12 @@ Schola for Unity is a developer package rather than a web app, so we applied the
 
 | Area | What we did | Where to see it in the code |
 | --- | --- | --- |
-| **Input validation** | Every action from Python is checked against the declared action space before anything in the scene moves. Keys, shapes and limits must match, and NaN or infinite numbers are rejected. Actions for unknown or duplicate agents, or a missing action for an agent that is still running, are rejected before any agent moves. Messages are limited to 4 MiB and value trees to 10,000 nodes, and Unity and Python refuse to talk if their message versions differ. `TranslateActuator.MaxDisplacement` sets the allowed movement range, and model outputs past the limits are clamped. | `Training/TrainingWire.cs`, `Runtime/Actuators/TranslateActuator.cs`, `Inference/SentisPolicy.cs`, with tests in `Tests/Training` and `Tests/EditMode/Policies` |
-| **Meaningful errors** | Unity reports a failure as a short message rather than a stack trace, and the Python adapter turns it into a matching gRPC status such as "invalid argument" or "deadline exceeded". A model that does not fit an agent, or a `PolicyRunner` with no agent or model, logs what is wrong and stops cleanly. After a failed step the environment must be reset, so training never continues from a half-applied step. | `Resources/python/schola/unity/bridge.py`, `Training/TrainingSession.cs`, `Inference/PolicyRunner.cs` |
-| **Secure communication** | Both servers listen on `127.0.0.1` only, the gRPC server uses local credentials, one trainer connects at a time, and every exchange has a timeout. Nothing is sent over the internet. | `Training/TrainingServer.cs`, `bridge.py` |
+| **Input validation** | Every action from Python is checked against the declared action space before anything in the scene moves. Keys, shapes and limits must match, and NaN or infinite numbers are rejected. Actions for unknown or duplicate agents, or a missing action for an agent that is still running, are rejected before any agent moves. Value trees are limited to 10,000 nodes, and Unity serves the shared `Proto/` messages, so Unity and Python agree on the format by construction. `TranslateActuator.MaxDisplacement` sets the allowed movement range, and model outputs past the limits are clamped. | `Training/TrainingWire.cs`, `Runtime/Actuators/TranslateActuator.cs`, `Inference/SentisPolicy.cs`, with tests in `Tests/Training` and `Tests/EditMode/Policies` |
+| **Meaningful errors** | Unity reports a failure as a short message rather than a stack trace, carried in a gRPC status such as "invalid argument", "failed precondition" or "deadline exceeded". A model that does not fit an agent, or a `PolicyRunner` with no agent or model, logs what is wrong and stops cleanly. After a failed step the environment must be reset, so training never continues from a half-applied step. | `Training/Grpc/GrpcTrainingServer.cs`, `Training/Grpc/GymServiceImpl.cs`, `Training/TrainingSession.cs`, `Inference/PolicyRunner.cs` |
+| **Secure communication** | The gRPC server listens on `127.0.0.1` only, as Unreal's does, one trainer connects at a time, and every exchange has a timeout. Nothing is sent over the internet. | `Training/Grpc/GrpcTrainingServer.cs` |
 | **Secrets** | The repository contains no keys or passwords, and CI reads the Unity license from GitHub secrets rather than from workflow files. | [Configuration](#configuration), `.github/workflows/` |
-| **Reliability** | Scene changes run only on Unity's main thread. When an exchange fails, the Python side closes the connection so that a late reply is never mistaken for the next answer. Stopping Play Mode releases all queued work and also stops a trainer started by **Run Script On Play**. | `Training/TrainingServer.cs`, `bridge.py`, `Tests/Training/TrainingServerTests.cs` |
-| **Production-readiness** | Every GitHub Actions job has a time limit, and CI runs formatting, `.meta`-file, manifest, Unity, Python and codegen checks on every pull request. There are 136 Unity tests, and 32 Python tests for the training adapter. | `.github/workflows/`, [Run the tests](#run-the-tests) |
+| **Reliability** | Scene changes run only on Unity's main thread. A request Unity has not started by its deadline is cancelled, so a late reply is never applied. Stopping Play Mode releases all queued work and also stops a trainer started by **Run Script On Play**. | `Training/Grpc/GrpcTrainingServer.cs`, `Tests/Training/GrpcTrainingServerTests.cs` |
+| **Production-readiness** | Every GitHub Actions job has a time limit, and CI runs formatting, `.meta`-file, manifest, Unity, Python and codegen checks on every pull request. There are 130 Unity tests, and 12 Python tests for the training commands. | `.github/workflows/`, [Run the tests](#run-the-tests) |
 | **Accessibility** | There is no end-user UI to audit with Lighthouse. The on-screen UI is limited to the sample overlays, which report arrival, success or failure in text rather than through colour alone. README images have alt text. We have not yet tested with assistive tools. | `InferenceDemoStatus.cs` and `DangerZoneTask.cs` in the Training Demo sample |
 
 There are still known limits. Training handles about one step per Unity frame, it does not advance physics between steps, and it has not been tested in a built player (IL2CPP). The full list is in [What is and is not included yet](#what-is-and-is-not-included-yet).
@@ -235,7 +230,7 @@ The package lives in [`Unity/com.amd.schola`](Unity/com.amd.schola) as `com.amd.
 
 ### Run the tests
 
-**Unity tests.** There are 136 tests, in the `AMD.Schola.Tests.EditMode` and `AMD.Schola.Tests.Training` assemblies.
+**Unity tests.** There are 130 tests, in the `AMD.Schola.Tests.EditMode` and `AMD.Schola.Tests.Training` assemblies.
 
 1. In the project's `Packages/manifest.json`, add the line below next to `dependencies`.
 
@@ -246,16 +241,16 @@ The package lives in [`Unity/com.amd.schola`](Unity/com.amd.schola) as `com.amd.
 2. Open **Window → Analysis → Test Runner** (or search for "Test Runner") and choose **EditMode**.
 3. Click **Run All**.
 
-The tests cover sensors and observations, actuators and actions (including bad values), rewards, endings and resets for single-agent and multi-agent environments, `SentisPolicy` and `PolicyRunner` with ONNX models, the observe, think and act stepper, the training server, session and message format, and the trainer launcher settings. Some tests log errors on purpose to check failure handling, so what matters is that every test shows a green check.
+The tests cover sensors and observations, actuators and actions (including bad values), rewards, endings and resets for single-agent and multi-agent environments, `SentisPolicy` and `PolicyRunner` with ONNX models, the observe, think and act stepper, the gRPC training server and session, and the trainer launcher settings. Some tests log errors on purpose to check failure handling, so what matters is that every test shows a green check.
 
-**Python tests.** There are 32 tests for the Unity adapter in `Test/unity/`. From the repository root, install the test tools the same way CI does (this needs pip 25.1 or newer) and then run the tests.
+**Python tests.** There are 12 tests for the Unity training commands in `Test/unity/`. From the repository root, install the test tools the same way CI does (this needs pip 25.1 or newer) and then run the tests.
 
 ```bash
 python -m pip install --group Resources/python/pyproject.toml:test -e "./Resources/python[sb3]"
 python -m pytest Test/unity --confcutdir=Test/unity --import-mode=importlib -n 0 --timeout=60
 ```
 
-Eight of these tests need a live Unity Editor and skip themselves when none is running, so this command works anywhere. Setup for the live tests is in the [training guide](Unity/com.amd.schola/Documentation~/training.md#verification). CI also runs upstream Schola's own Python tests in `Test/core`, `Test/scripts` and `Test/sb3`.
+Seven of these tests need a live Unity Editor and skip themselves when none is running, so this command works anywhere. Setup for the live tests is in the [training guide](Unity/com.amd.schola/Documentation~/training.md#verification). CI also runs upstream Schola's own Python tests in `Test/core`, `Test/scripts` and `Test/sb3`.
 
 Both test suites also run automatically on every pull request (see [Git/GitHub workflow](#gitgithub-workflow)).
 
@@ -265,8 +260,8 @@ Both test suites also run automatically on every pull request (see [Git/GitHub w
 | --- | --- |
 | Agents with the built-in `PositionSensor` and `TranslateActuator`, and Box, Discrete, MultiBinary and Dict spaces | Custom `ISensor` and `IActuator` classes on a `ScholaAgent`, because the agent only accepts the built-in sensor and actuator today |
 | Single-agent and multi-agent environments, with Unreal-style handling of agents that finish early | Training with physics between steps |
-| Training from the Training Server panel with **Run Script On Play**, or through `schola unity train` and `schola unity bridge`, with ONNX export | Batched inference, MultiBinary actions in `SentisPolicy`, and the interface renames AMD asked for on 3 November |
-| ONNX inference with `SentisPolicy` and `PolicyRunner`, and the steppers `SimpleStepper` and `StepperRunner` | Testing in a built player (IL2CPP), and a Unity player project for the CI smoke-test build and run jobs |
+| Training from the gRPC Training Server panel with **Run Script On Play**, or through `schola unity train` or any Schola trainer connected to Unity's gRPC port, with ONNX export | Batched inference, MultiBinary actions in `SentisPolicy`, and the interface renames AMD asked for on 3 November |
+| ONNX inference with `SentisPolicy` and `PolicyRunner`, and the steppers `SimpleStepper` and `StepperRunner` | gRPC training in a built player (IL2CPP) and on Apple Silicon Editors without Rosetta, and a Unity player project for the CI smoke-test build and run jobs |
 | The [setup guide](Unity/com.amd.schola/Documentation~/setup.md) and the Training Demo sample, with ready-made reach-target and Danger Zone scenes, two bundled models and a two-agent scene builder | Running the sample tests in CI, because CI does not import samples, and sample materials for URP or HDRP projects, since the samples are tested with the Built-In render pipeline |
 | CI with tests, formatting, `.meta`-file, manifest, codegen and PR-title checks, a release workflow and job time limits | Publishing the package automatically when `main` changes, since today it happens on version tags |
 
@@ -280,12 +275,12 @@ This section is for whoever continues the project, whether that is AMD or a new 
 | --- | --- | --- |
 | `Unity/com.amd.schola/Runtime/` | `AMD.Schola.Runtime` | Agents, sensors, actuators, spaces, points, environments and steppers. It depends on nothing else in the package. |
 | `Unity/com.amd.schola/Inference/` | `AMD.Schola.Inference` | `SentisPolicy` and `PolicyRunner`, which use Unity Inference Engine |
-| `Unity/com.amd.schola/Training/` | `AMD.Schola.Training` (+ Editor `Grpc` / `Generated`) | `TrainingServer`, optional Editor `GrpcTrainingServer`, `TrainingSession`, `TrainingWire`, and the trainer launcher in `Training/Editor/` |
+| `Unity/com.amd.schola/Training/` | `AMD.Schola.Training` (+ Editor `Grpc` / `Generated`) | `GrpcTrainingServer` and `GymServiceImpl`, `TrainingSession`, `TrainingWire`, generated protobuf bindings, and the trainer launcher in `Training/Editor/` |
 | `Unity/com.amd.schola/Tests/` | `AMD.Schola.Tests.EditMode` and `AMD.Schola.Tests.Training` | The Unity tests |
 | `Unity/com.amd.schola/Samples~/TrainingDemo/` | Sample runtime, editor and test assemblies | The Training Demo sample, with its scripts, scene builders, `Scenes/`, `Materials/`, bundled `Models/` and tests. Unity skips folders whose names end in `~` until a user imports the sample, so CI does not build or test this code. |
 | `Unity/com.amd.schola/Documentation~/` | None | The [setup guide](Unity/com.amd.schola/Documentation~/setup.md), [training guide](Unity/com.amd.schola/Documentation~/training.md), [Danger Zone guide](Unity/com.amd.schola/Documentation~/danger-zone.md) and the [validation record](Unity/com.amd.schola/Documentation~/validation.md) |
-| `Resources/python/schola/unity/` and `Resources/python/schola/scripts/unity.py` | None | The Python adapter and the `schola unity` commands |
-| `Test/unity/` | None | Adapter, ONNX export and live Unity tests |
+| `Resources/python/schola/scripts/unity.py` | None | The `schola unity` commands |
+| `Test/unity/` | None | Training command, ONNX export and live Unity tests |
 | `.github/workflows/` and `.github/scripts/` | None | CI, the release workflow and the small check scripts they run |
 | `deliverables/` | None | Course documents, which are not part of the product |
 
@@ -311,8 +306,8 @@ Python code follows [Black](https://black.readthedocs.io/), and [CONTRIBUTING.md
 
 ### Common changes
 
-- **Add a space or point type.** The MultiBinary change in [#25](https://github.com/csc301-2026-f/11-AMD-Schola/pull/25) is a good template. Add the classes under `Runtime/Spaces/` and `Runtime/Points/`, teach `TrainingWire.cs` to encode, decode and validate the new kind, add the same kind to `_decode_tree` and `_encode_point` in `bridge.py`, and test both sides. If trained models should produce it too, `SentisPolicy` needs a case for it.
-- **Change the messages between Unity and Python.** Raise `TrainingWire.Version` and `VERSION` in `bridge.py` together, because each side refuses messages that carry another version.
+- **Add a space or point type.** The MultiBinary change in [#25](https://github.com/csc301-2026-f/11-AMD-Schola/pull/25) is a good template. Add the classes under `Runtime/Spaces/` and `Runtime/Points/`, teach `TrainingWire.cs` to encode, decode and validate the new kind, map it to and from the protobuf messages in `Training/Grpc/ProtoTrainingMapper.cs`, and test both sides. If trained models should produce it too, `SentisPolicy` needs a case for it.
+- **Change the messages between Unity and Python.** Edit the shared `.proto` files in `Proto/`, regenerate the Unity bindings with `python .github/scripts/generate_csharp.py`, and regenerate the Python and Unreal bindings the way upstream Schola does.
 - **Add a sensor or actuator.** Implement `ISensor` or `IActuator`. A `ScholaAgent` currently stores lists of `PositionSensor` and `TranslateActuator`, so a new type also needs the agent widened to accept the interfaces.
 - **Add any Unity file or folder.** Commit the `.meta` file that Unity creates next to it, because CI fails without it.
 - **Change a sample scene.** Never edit scene files by hand. Import the sample into a test project, rebuild the scene with its **Tools → Schola** menu item (or run `SetupSceneAssets.Generate` for the two reach-target scenes), save it into the sample's `Scenes/` folder, and copy the scene and material files back into `Samples~/TrainingDemo/` together with their `.meta` files so that references keep working.
@@ -331,7 +326,7 @@ The `ci-ok` job sums up every other check, so branch protection on `main` should
 
 ### Handing over to AMD
 
-The code is MIT-licensed and lives in a fork of AMD's Schola repository, so AMD can merge `Unity/com.amd.schola`, `Resources/python/schola/unity/` and `Test/unity/` back into upstream Schola. The work we would suggest next, roughly in order of value, is the interface renames AMD asked for, custom sensors and actuators on `ScholaAgent`, a stepper that advances physics between training steps, batched inference, and testing in a built player.
+The code is MIT-licensed and lives in a fork of AMD's Schola repository, so AMD can merge `Unity/com.amd.schola`, `Resources/python/schola/scripts/unity.py` and `Test/unity/` back into upstream Schola. The work we would suggest next, roughly in order of value, is the interface renames AMD asked for, custom sensors and actuators on `ScholaAgent`, a stepper that advances physics between training steps, batched inference, and testing in a built player.
 
 Notes on codegen for the Unity C# bindings are in [`Unity/com.amd.schola/Training/README.md`](Unity/com.amd.schola/Training/README.md).
 

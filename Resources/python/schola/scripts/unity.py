@@ -12,28 +12,13 @@ _SHARED_POLICY_RULES = (
     "schola unity train gives every agent its own slot of one shared PPO policy, "
     "so every agent needs the same observation and action spaces and all agents "
     "must finish an episode on the same step. For agents that differ or finish at "
-    "different times, run schola unity bridge and train with RLlib."
+    "different times, train with RLlib against Unity's GymService port."
 )
 
 
 @app.command
-def bridge(unity_port: int = 8001, port: int = 8000, timeout: float = 30):
-    """Expose Unity to existing Schola trainers; stop with Ctrl+C."""
-    from schola.unity.bridge import UnityBridgeServer
-
-    with UnityBridgeServer(unity_port, port, timeout) as adapter:
-        print(f"Schola Unity adapter listening on 127.0.0.1:{adapter.port}", flush=True)
-        try:
-            adapter.server.wait_for_termination()
-        except KeyboardInterrupt:
-            pass
-
-
-@app.command
 def train(
-    unity_port: int = 8001,
     port: int = 8000,
-    direct: bool = False,
     timesteps: int = 10000,
     checkpoint: Path = Path("ckpt/unity_ppo"),
     seed: int = 0,
@@ -43,9 +28,10 @@ def train(
 ):
     """Train PPO using Schola's existing SB3 environment and save a checkpoint.
 
-    By default start Unity Play Mode with a TCP TrainingServer, then this command
-    starts the Python gRPC adapter. Pass --direct to talk to Unity's in-Editor
-    GymService (GrpcTrainingServer) on --port instead (credential_mode=insecure).
+    Start Unity Play Mode with a GrpcTrainingServer first. This command connects
+    to Unity's GymService on 127.0.0.1:--port with credential_mode=insecure, the
+    same way trainers connect to Unreal. --timeout bounds how long to wait for
+    Unity to answer StartGymConnector.
 
     Continuous action spaces must have finite bounds (set
     TranslateActuator.MaxDisplacement above zero).
@@ -124,14 +110,14 @@ def train(
         finally:
             env.close()
 
-    if direct:
-        _run(GrpcProtocol("127.0.0.1", port, credential_mode="insecure"))
-        return
-
-    from schola.unity.bridge import UnityBridgeServer
-
-    with UnityBridgeServer(unity_port, port=0, timeout=timeout) as adapter:
-        _run(GrpcProtocol("127.0.0.1", adapter.port))
+    _run(
+        GrpcProtocol(
+            "127.0.0.1",
+            port,
+            environment_start_timeout=timeout,
+            credential_mode="insecure",
+        )
+    )
 
 
 if __name__ == "__main__":

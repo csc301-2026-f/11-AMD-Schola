@@ -233,6 +233,7 @@ namespace AMD.Schola.Tests.Training
             );
             var server = go.AddComponent<TrainingServer>();
             SetSerializedField(server, "m_Environment", assigned);
+            SetSerializedField(server, "m_Port", 0);
             try
             {
                 server.StartServer();
@@ -252,6 +253,7 @@ namespace AMD.Schola.Tests.Training
             AddTranslateAgent(go, "Agent", "position");
             go.AddComponent<ScholaEnvironment>();
             var server = go.AddComponent<TrainingServer>();
+            SetSerializedField(server, "m_Port", 0);
             try
             {
                 server.StartServer();

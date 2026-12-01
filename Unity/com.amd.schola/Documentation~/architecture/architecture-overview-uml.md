@@ -126,6 +126,7 @@ classDiagram
   %% —— Unity Inference US5 ——
   class PolicyRunner {
     +FramesPerStep int
+    +IsRunning bool
     +StartRunning()
     +StopRunning()
   }
@@ -161,7 +162,7 @@ classDiagram
   SimpleStepper ..|> IStepper
   SentisPolicy ..|> IPolicy
   PolicyRunner --> SentisPolicy
-  PolicyRunner --> SimpleStepper
+  PolicyRunner --> SimpleStepper : Step every N frames
   SimpleStepper --> IPolicy
   SimpleStepper --> IAgent
 ```

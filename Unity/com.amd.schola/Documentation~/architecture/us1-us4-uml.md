@@ -597,6 +597,10 @@ classDiagram
   class GrpcTrainingServerEditor {
     <<Editor>>
   }
+  class TrainingScriptSettingsDrawer {
+    <<Editor>>
+    +Draw(settings)
+  }
 
   GrpcTrainingServer *-- TrainingScriptSettings
   GrpcTrainingServer o-- LaunchableScript : at Play
@@ -609,6 +613,7 @@ classDiagram
   TrainingScriptSettings --> PythonEnvironmentType
   TrainingScriptSettings --> PythonScriptType
   GrpcTrainingServerEditor ..> GrpcTrainingServer : custom inspector
+  GrpcTrainingServerEditor ..> TrainingScriptSettingsDrawer : draws Script Settings
 ```
 
 ```mermaid
@@ -637,10 +642,10 @@ Behavior:
 - Builtin Python script runs `python -m schola.scripts.launch unity train …` (or conda / custom Python). Every script also receives `--port` (the bound `GymService` port) and `--timeout`.
 - **Python Env:** System PATH, Conda (env name), or Custom Python Path. **Script Type Other** launches any executable instead of Python.
 - **Custom Training Script** / Other use `Args` as `--Name Value` and `Flags` as `--Flag`.
-- `GrpcTrainingServerEditor` greys **Script Settings** until Run Script On Play is ticked and only shows fields for the chosen options. Pasted paths are trimmed of spaces and quotes.
+- `GrpcTrainingServerEditor` draws **Script Settings** through `TrainingScriptSettingsDrawer`, greys them until Run Script On Play is ticked and only shows fields for the chosen options. Pasted paths are trimmed of spaces and quotes.
 - Pass `-ScholaDisableScript` on the command line to skip the launch without changing the inspector setting.
 
-Sources: `Training/Grpc/GrpcTrainingServer.cs`, `Training/TrainingScriptSettings.cs`, `Training/LaunchableScript.cs`, `Training/ScriptArgBuilder.cs`, `Training/Editor/GrpcTrainingServerEditor.cs`, `Documentation~/training.md`.
+Sources: `Training/Grpc/GrpcTrainingServer.cs`, `Training/TrainingScriptSettings.cs`, `Training/LaunchableScript.cs`, `Training/ScriptArgBuilder.cs`, `Training/Editor/GrpcTrainingServerEditor.cs`, `Training/Editor/TrainingScriptSettingsDrawer.cs`, `Documentation~/training.md`.
 
 ### 4.3 Protocol cardinality
 
@@ -727,6 +732,8 @@ flowchart LR
 
 No competitive/cooperative configs exist in Unity.
 
+Resets belong to environments, not agent slots. When several SB3 slots share one environment, the sync and async SB3 adapters reset it once, using the first slot's seed, and every slot in it must pass the same reset options or the reset fails before anything resets (see [training guide](../training.md)). Unity's `ScholaEnvironment.Seed` and `SetOptions` stay no-ops.
+
 ### 4.4 Platform limits (`<<optional>>`)
 
 `GrpcTrainingServer` and the generated bindings are Editor-only assemblies (plugins in `Plugins/Grpc/`). Grpc.Core 2.46.6 ships no osx-arm64 native library, so Apple Silicon Editors need Rosetta. Player/IL2CPP gRPC and the `-ScholaPort=` player smoke are future work.
@@ -738,7 +745,8 @@ Current tree is the authority. Context only:
 1. **`origin/US4`** — native gRPC spike: generated proto C# plus `GymStartupServer` implementing `StartGymConnector` only. Step/reset unimplemented.
 2. **PR #17 / revert PR #18** — early TCP + JSON bridge was reverted, then restored as a `TrainingServer` + `schola.unity.bridge` path, with Unity-hosted gRPC added beside it later. `TrainingSession` first spoke `IMultiAgentEnvironment` and wrapped single-agent environments in a `SingleAgentEnvironmentAdapter` (since removed).
 3. **Environment refactor** — `IEnvironment`, `IMultiAgentEnvironment`, `SingleAgentEnvironmentAdapter`, `ScholaMultiAgentEnvironment` and the unused `ITrainingStateSink` were merged into `IScholaEnvironment` and one `ScholaEnvironment`, and the finished-agent rule moved into `TrainingSession`.
-4. **TCP phase-out** — `TrainingServer`, the Python bridge and `schola unity bridge` were removed so Unity matches Unreal: the engine hosts `GymService` and Python connects directly. `TrainingSession` speaks `IScholaEnvironment`.
+4. **Inference runner merge** — `StepperRunner` was merged into `PolicyRunner`, which now steps `SimpleStepper` itself every `FramesPerStep` frames.
+5. **TCP phase-out** — `TrainingServer`, the Python bridge and `schola unity bridge` were removed so Unity matches Unreal: the engine hosts `GymService` and Python connects directly. `TrainingSession` speaks `IScholaEnvironment`.
 
 Sources: `Proto/GymConnector.proto`, `Proto/State.proto`, `Proto/Definitions.proto`, `Proto/StateUpdates.proto`, `Training/README.md`, `Training/Grpc/GrpcTrainingServer.cs`, `Training/Grpc/GymServiceImpl.cs`, `TrainingSession.cs`, `TrainingWire.cs`, `Resources/python/schola/gym/env.py`.
 
@@ -746,7 +754,7 @@ Sources: `Proto/GymConnector.proto`, `Proto/State.proto`, `Proto/Definitions.pro
 
 ## 5. Local inference (US5)
 
-**What to take away:** Load an ONNX model in Unity and drive agents without Python. Same Observe/Act path as training; no reward, terminated/truncated, reset, or training sink.
+**What to take away:** Load an ONNX model in Unity and drive agents without Python. Same Observe/Act path as training; no reward, terminated/truncated or reset.
 
 ### 5.1 Components
 
@@ -813,7 +821,7 @@ sequenceDiagram
     Stepper ->> Agent: Act
   end
   Stepper -->> PolicyRunner: success or fail
-  Note over Stepper,Policy: No reward, episode flags, Reset, or sink. Agents by list index.
+  Note over Stepper,Policy: No reward, episode flags or Reset. Agents by list index.
 ```
 
 Sources: `Inference/PolicyRunner.cs`, `Inference/SentisPolicy.cs`, `Runtime/Steppers/SimpleStepper.cs`, `Runtime/Policies/IPolicy.cs`.
@@ -949,11 +957,12 @@ Sources: `Source/Schola/Public/Agent/AgentInterface.h`, `Source/ScholaTraining/P
 | `ScriptArgBuilder` | US4 | implemented | Fluent `--name value` / flags; quotes paths with spaces |
 | `ScriptType` / `PythonEnvironmentType` / `PythonScriptType` | US4 | implemented | Enums mirroring Unreal script settings (no Built-in Python) |
 | `GrpcTrainingServerEditor` | US4 | implemented | Custom inspector; greys script settings until Run Script On Play |
+| `TrainingScriptSettingsDrawer` | US4 | implemented | Editor helper that draws the Script Settings fields for the chosen options |
 | `TrainingSession` | US4 | implemented | Speaks `IScholaEnvironment`; keeps finished agents' terminal states; autoreset when every agent is done |
 | `TrainingWire` | US4 | implemented | Per-agent request/response types; encode/decode/validate including `multi_binary` |
 | `GymServiceImpl` / `ProtoTrainingMapper` | US4 | implemented | `GymService` RPCs mapped onto `TrainingSession`; forwards Unity agent ids |
 | `IPolicy` / `SentisPolicy` | US5 | implemented | Local ONNX; Box obs; Box/Discrete actions; no MultiBinary |
-| `PolicyRunner` | US5 | implemented | Inspector entry: agents + `ModelAsset` → Sentis + stepper |
+| `PolicyRunner` | US5 | implemented | Inspector entry: agents + `ModelAsset` → Sentis + stepper; steps every `FramesPerStep` frames and stops on a failed step |
 | `IStepper` / `SimpleStepper` | US5 | implemented | Observe-think-act; no reward or reset |
 | `GrpcTrainingServer` / Unity-hosted `GymService` | US4 | implemented (Editor) | The training transport; loopback :8000, `-ScholaPort=`, one request per `Update`; optional Run Script On Play; player support still future |
 | `IScholaEnvironment` (Unreal) | Unreal | Unreal | Comparison type. Unity equivalent is `IScholaEnvironment` |

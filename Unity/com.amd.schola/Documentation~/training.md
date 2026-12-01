@@ -244,8 +244,8 @@ installed Editor with `-batchmode -nographics -projectPath <project>` and
 terminal. Set `SCHOLA_TEST_UNITY_AGENTS=2` on the Editor process for the
 two-agent live tests (omit it for the single-agent suite). For two independent
 single-agent environments, instead set `SCHOLA_TEST_UNITY_ENVS=2` and
-`SCHOLA_TEST_UNITY_AGENTS=1` in both the Editor process and Python terminal. Do not
-combine the multi-agent and vectorized host configurations. Once the Editor log
+`SCHOLA_TEST_UNITY_AGENTS=1` in both the Editor process and Python terminal. Set
+both counts to `2` for two independent environments with two agents each. Once the Editor log
 contains `SCHOLA_US4_READY:<port>`, run from the repository root:
 
 ```powershell
@@ -267,6 +267,11 @@ with checkpoint save/reload. Restart the host with both counts set to `1` and ru
 `test_unity_live.py` for the original single-environment checks. A two-agent host
 uses `SCHOLA_TEST_UNITY_AGENTS=2` and `SCHOLA_TEST_UNITY_ENVS=1`; set both values in
 the matching Python terminal as well. Tests for other host configurations skip.
+The two-environment, two-agent host runs the combined four-slot test instead:
+independent team endings, repeated agent IDs scoped to each environment, seeded
+PPO updates and checkpoint reload. `TrainingMultiAgentBatchTests` additionally
+exercises the real `ScholaMultiAgentEnvironment` components in EditMode, including
+partial agent completion, all reset modes, and rejection before any agent moves.
 
 The integration host uses real agent, sensor, actuator, environment and training
 server components. It pumps requests through Editor updates rather than Play

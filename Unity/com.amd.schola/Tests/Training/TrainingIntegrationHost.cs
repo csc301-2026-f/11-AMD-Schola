@@ -12,7 +12,8 @@ namespace AMD.Schola.Tests.Training
     /// Batch-mode host for Test/unity/test_unity_live.py. Uses real US1/2/3 runtime
     /// components and Editor updates to pump the same transport used in Play Mode.
     /// Set <c>SCHOLA_TEST_UNITY_AGENTS=2</c> for a two-agent multi-agent environment.
-    /// Set <c>SCHOLA_TEST_UNITY_ENVS=2</c> for two independent single-agent environments.
+    /// Set <c>SCHOLA_TEST_UNITY_ENVS=2</c> for two independent environments; combine
+    /// it with <c>SCHOLA_TEST_UNITY_AGENTS=2</c> for two agents in each environment.
     /// </summary>
     public static class TrainingIntegrationHost
     {
@@ -77,18 +78,16 @@ namespace AMD.Schola.Tests.Training
             var environmentCount = int.Parse(
                 System.Environment.GetEnvironmentVariable("SCHOLA_TEST_UNITY_ENVS") ?? "1"
             );
-            if (environmentCount < 1 || (environmentCount > 1 && agentCount > 1))
-                throw new InvalidOperationException(
-                    "Choose a single-agent, multi-agent, or vectorized test host."
-                );
+            if (environmentCount < 1)
+                throw new InvalidOperationException("Choose at least one test environment.");
             var port = int.Parse(
                 System.Environment.GetEnvironmentVariable("SCHOLA_TEST_UNITY_PORT") ?? "8001"
             );
             var server = root.AddComponent<TrainingServer>();
             if (environmentCount > 1)
-                StartVectorized(root, server, environmentCount, port);
+                StartVectorized(root, server, environmentCount, agentCount, port);
             else if (agentCount > 1)
-                StartMultiAgent(root, server, agentCount, port);
+                server.StartServer(CreateMultiAgent(root, agentCount), port);
             else
                 server.StartServer(CreateSingleAgent(root), port);
             s_Server = server;
@@ -105,17 +104,24 @@ namespace AMD.Schola.Tests.Training
             return Math.Max(1, int.Parse(raw));
         }
 
-        static void StartVectorized(GameObject root, TrainingServer server, int count, int port)
+        static void StartVectorized(
+            GameObject root,
+            TrainingServer server,
+            int count,
+            int agentCount,
+            int port
+        )
         {
             var environments = new IMultiAgentEnvironment[count];
             for (var i = 0; i < count; i++)
             {
                 var environmentRoot = new GameObject($"Environment {i}");
                 environmentRoot.transform.SetParent(root.transform);
-                environmentRoot.transform.localPosition = new Vector3(0, 0, i);
-                environments[i] = new SingleAgentEnvironmentAdapter(
-                    CreateSingleAgent(environmentRoot)
-                );
+                environmentRoot.transform.localPosition = new Vector3(0, 0, i * agentCount);
+                environments[i] =
+                    agentCount > 1
+                        ? (IMultiAgentEnvironment)CreateMultiAgent(environmentRoot, agentCount)
+                        : new SingleAgentEnvironmentAdapter(CreateSingleAgent(environmentRoot));
             }
             server.RegisterEnvironments(environments);
             server.StartRegisteredServer(port);
@@ -137,12 +143,7 @@ namespace AMD.Schola.Tests.Training
             return environment;
         }
 
-        static void StartMultiAgent(
-            GameObject root,
-            TrainingServer server,
-            int agentCount,
-            int port
-        )
+        static ScholaMultiAgentEnvironment CreateMultiAgent(GameObject root, int agentCount)
         {
             var agents = new List<KeyValuePair<string, ScholaAgent>>();
             var team = new Episode[agentCount];
@@ -150,7 +151,7 @@ namespace AMD.Schola.Tests.Training
             {
                 var agentObject = new GameObject($"Agent {i}");
                 agentObject.transform.SetParent(root.transform);
-                agentObject.transform.position = new Vector3(0, 0, i);
+                agentObject.transform.localPosition = new Vector3(0, 0, i);
                 var agent = BindTranslateAgent(agentObject);
                 var episode = agentObject.AddComponent<Episode>();
                 episode.Agent = agentObject.transform;
@@ -161,7 +162,7 @@ namespace AMD.Schola.Tests.Training
                 episode.Team = team;
             var environment = root.AddComponent<ScholaMultiAgentEnvironment>();
             environment.SetAgents(agents);
-            server.StartServer(environment, port);
+            return environment;
         }
 
         static ScholaAgent BindTranslateAgent(GameObject agentObject)

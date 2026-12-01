@@ -34,6 +34,10 @@ Jump to [About](#about-this-project) · [What's new in D4](#whats-new-in-d4) · 
 
 **Where we are.** Both halves of the workflow work. One agent or a whole group of agents can be **trained** from Unity through Schola's Python tools, and the resulting model can then be **run inside Unity** with no Python. Course planning documents live in [`deliverables/`](deliverables/).
 
+## Multiple environments per training connection
+
+One Training Server can serve several independent environments through its **Environments** list. Each environment may contain one or many agents and finishes/resets independently of the others. Existing single-environment scenes continue to work. SB3 requires matching spaces across slots and agents within one environment to finish together; separate environments may finish on different steps. See the [vectorized setup guide](Unity/com.amd.schola/Documentation~/training.md#vectorized-training-with-independent-environments).
+
 ## What's new in D4
 
 At D3 (tag `D3`) training worked for one agent at a time and had to be started from a terminal. Both limits are now gone.
@@ -52,7 +56,7 @@ How the product changed between D2 and D3 is described in [`deliverables/D3/prod
 | Feedback | What we did |
 | --- | --- |
 | AMD (3 November) explained that a Box holding 0 and 1 does not mean the same thing to a trainer as a binary space. | MultiBinary spaces and points now exist on both the Unity and Python sides, and empty or malformed ones are rejected ([#25](https://github.com/csc301-2026-f/11-AMD-Schola/pull/25)). |
-| AMD (3 November) recommended that the Gym service collect every environment's state and send it as one batch, rather than each environment submitting state through its own callback. | `TrainingSession` steps the environment, takes one state per agent from the result and returns them together in one response. The training path does not use the `ITrainingStateSink` callback. |
+| AMD (3 November) recommended that the Gym service collect every environment's state and send it as one batch, rather than each environment submitting state through its own callback. | `TrainingBatchSession` coordinates one session per registered environment, validates all actions first, and returns every environment’s per-agent states in one response. The training path does not use the `ITrainingStateSink` callback. |
 | AMD (3 November) explained why automatic reset matters for vectorized training. | All three reset modes (same step, next step and disabled) are implemented and tested, including in scenes with several agents. |
 | AMD (3 November) said truncation limits belong to the environment developer. | Each scene decides when an episode ends through its own `IEpisodeStatus` component, and the package sets no fixed step limit. |
 | AMD (3 November) agreed that batched inference could wait. | It is still planned, and `SentisPolicy` runs one agent per call today. |
@@ -173,8 +177,9 @@ flowchart LR
         Agent --> Actuators["Actuators"]
         Agent --> Env["ScholaEnvironment or<br/>ScholaMultiAgentEnvironment"]
         Hooks["Reward and episode-status<br/>components"] --> Env
-        Env --> Session["TrainingSession"]
-        Session --> Server["TrainingServer<br/>127.0.0.1:8001"]
+        Env --> Session["TrainingSession per environment"]
+        Session --> Batch["TrainingBatchSession"]
+        Batch --> Server["TrainingServer<br/>127.0.0.1:8001"]
         Model[("ONNX model")] --> Runner["PolicyRunner + SentisPolicy"]
         Runner --> Agent
     end
@@ -189,7 +194,7 @@ flowchart LR
 
 - **Agent layer** in `Runtime/`. `ScholaAgent` combines the readings of its sensors into one named group of observations and passes each part of an action to the matching actuator. Spaces describe the shape of the data (Box, Discrete, MultiBinary and Dict) and points hold actual values, which mirrors Schola's protocol files in `Proto/`.
 - **Episode layer** in `Runtime/Environment/`. On reset an environment puts every object back where it started. On each step it applies the actions, asks each agent's reward and episode-status components for results, and then reads fresh observations.
-- **Training layer** in `Training/` and `Resources/python/schola/unity/`. `TrainingServer` receives requests on a background thread but hands each one to `TrainingSession` on Unity's main thread, one per frame, because Unity only allows scene changes there. The Python adapter offers Schola's existing gRPC `GymService`, so Schola's trainers work unchanged, and it talks to Unity with small JSON messages. That keeps the Unity package in plain C# with no native gRPC plugin to build for each platform.
+- **Training layer** in `Training/` and `Resources/python/schola/unity/`. `TrainingServer` receives requests on a background thread but hands each one to `TrainingBatchSession` and its per-environment sessions on Unity's main thread, one per frame, because Unity only allows scene changes there. The Python adapter offers Schola's existing gRPC `GymService`, so Schola's trainers work unchanged, and it talks to Unity with small JSON messages. That keeps the Unity package in plain C# with no native gRPC plugin to build for each platform.
 - **Inference layer** in `Inference/` and `Runtime/Steppers/`. `PolicyRunner` sets up a `SimpleStepper` that observes, asks `SentisPolicy` to run the ONNX model with Unity's Inference Engine, and acts, once per frame through `StepperRunner`.
 
 The interfaces (`IAgent`, `ISensor`, `IActuator`, `IEnvironment`, `IMultiAgentEnvironment`, `IPolicy` and `IStepper`) follow Unreal Schola's, so someone who knows the Unreal plugin will recognise each piece. A single-agent environment is handed to training as a group of one agent named `SingleAgent`, just as in Unreal, so one training path serves both kinds of scene.
@@ -277,7 +282,7 @@ This section is for whoever continues the project, whether that is AMD or a new 
 | --- | --- | --- |
 | `Unity/com.amd.schola/Runtime/` | `AMD.Schola.Runtime` | Agents, sensors, actuators, spaces, points, environments and steppers. It depends on nothing else in the package. |
 | `Unity/com.amd.schola/Inference/` | `AMD.Schola.Inference` | `SentisPolicy` and `PolicyRunner`, which use Unity Inference Engine |
-| `Unity/com.amd.schola/Training/` | `AMD.Schola.Training` | `TrainingServer`, `TrainingSession`, the message format in `TrainingWire.cs`, and the trainer launcher, whose Inspector lives in `Training/Editor/` |
+| `Unity/com.amd.schola/Training/` | `AMD.Schola.Training` | `TrainingServer`, `TrainingBatchSession`, `TrainingSession`, the message format in `TrainingWire.cs`, and the trainer launcher, whose Inspector lives in `Training/Editor/` |
 | `Unity/com.amd.schola/Tests/` | `AMD.Schola.Tests.EditMode` and `AMD.Schola.Tests.Training` | The Unity tests |
 | `Unity/com.amd.schola/Samples~/TrainingDemo/` | Sample runtime, editor and test assemblies | The Training Demo sample, with its scripts, scene builders, `Scenes/`, `Materials/`, bundled `Models/` and tests. Unity skips folders whose names end in `~` until a user imports the sample, so CI does not build or test this code. |
 | `Unity/com.amd.schola/Documentation~/` | None | The [setup guide](Unity/com.amd.schola/Documentation~/setup.md), [training guide](Unity/com.amd.schola/Documentation~/training.md), [Danger Zone guide](Unity/com.amd.schola/Documentation~/danger-zone.md) and the [validation record](Unity/com.amd.schola/Documentation~/validation.md) |

@@ -137,14 +137,22 @@ def test_real_unity_multi_agent_shared_policy_slots(adapter):
     try:
         assert env.num_envs == 2
         obs = env.reset()
-        np.testing.assert_array_equal(obs["position"], [[0, 0, 0], [0, 0, 1]])
+        # Protobuf map iteration does not define an agent order. Follow the
+        # same (environment, agent) slot mapping that SB3 received.
+        expected = np.array(
+            [[0, 0, int(agent.rsplit("_", 1)[1])] for _, agent in env.id_manager.id_list],
+            dtype=np.float32,
+        )
+        np.testing.assert_array_equal(obs["position"], expected)
         actions = np.array([[0.1, 0, 0], [0.1, 0, 0]], dtype=np.float32)
         obs, reward, done, info = env.step(actions)
-        np.testing.assert_allclose(obs["position"], [[0.1, 0, 0], [0.1, 0, 1]])
+        expected[:, 0] = 0.1
+        np.testing.assert_allclose(obs["position"], expected)
         assert not done.any()
         obs, reward, done, info = env.step(actions)
         assert done.all()
-        np.testing.assert_array_equal(obs["position"], [[0, 0, 0], [0, 0, 1]])
+        expected[:, 0] = 0
+        np.testing.assert_array_equal(obs["position"], expected)
     finally:
         env.close()
 
@@ -159,7 +167,7 @@ def test_real_unity_multi_agent_other_reset_modes(adapter, mode):
     try:
         protocol.send_startup_msg(mode)
         ids, _, _, spaces = protocol.get_definition()
-        assert ids == [["agent_0", "agent_1"]]
+        assert len(ids) == 1 and set(ids[0]) == {"agent_0", "agent_1"}
         protocol.send_reset_msg()
         action = {
             0: {

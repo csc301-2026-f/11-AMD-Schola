@@ -7,7 +7,7 @@ US1 (observations), US2 (actions), US3 (episodes), US4 (train through Schola), a
 The Unity package has three cooperating layers:
 
 1. **Runtime agent and environment (US1–US3)** — Sensors collect observations, actuators apply actions, `ScholaAgent` aggregates them. `ScholaEnvironment` runs one agent; `ScholaMultiAgentEnvironment` runs many agents keyed by id. Both support optional reward and episode status.
-2. **Training connection (US4)** — Python hosts Schola’s existing `GymService` gRPC API. A TCP/JSON bridge talks to Unity’s `TrainingServer` → `TrainingSession` → `TrainingWire` → `IMultiAgentEnvironment` (`ScholaMultiAgentEnvironment`, or `ScholaEnvironment` via `SingleAgentEnvironmentAdapter`). `TrainingServer` can optionally launch the Python trainer on Play (**Run Script On Play**, Unreal gRPC Gym Connector parity). Unity does **not** host `GymService` on the shipped path. Python `GymEnv` remains one agent per env; `schola unity train` uses SB3 `VecEnv` and can train a `ScholaMultiAgentEnvironment` (shared policy, agents finish together). Single-agent scenes still go through `SingleAgentEnvironmentAdapter` under `"SingleAgent"`.
+2. **Training connection (US4)** — Python hosts Schola’s existing `GymService` gRPC API. A TCP/JSON bridge talks to Unity’s `TrainingServer` → `TrainingBatchSession` → per-environment `TrainingSession` → `TrainingWire` → `IMultiAgentEnvironment` (`ScholaMultiAgentEnvironment`, or `ScholaEnvironment` via `SingleAgentEnvironmentAdapter`). `TrainingServer` can optionally launch the Python trainer on Play (**Run Script On Play**, Unreal gRPC Gym Connector parity). Unity does **not** host `GymService` on the shipped path. Python `GymEnv` remains one agent per env; `schola unity train` uses SB3 `VecEnv` and can train a `ScholaMultiAgentEnvironment` (shared policy, agents finish together). Single-agent scenes still go through `SingleAgentEnvironmentAdapter` under `"SingleAgent"`.
 3. **Local inference (US5)** — `PolicyRunner` / `SentisPolicy` drive the same `IAgent.Observe` / `IAgent.Act` loop without rewards, episode flags, or Python.
 
 Both training and inference share the agent’s observation and action path. Only training uses the environment’s reward, terminated/truncated, reset, and wire protocol.
@@ -83,11 +83,12 @@ flowchart TB
 
   subgraph unityTraining ["Unity Training US4 — implemented"]
     server["TrainingServer"]
-    session["TrainingSession"]
+    batch["TrainingBatchSession"]
+    session["TrainingSession per environment"]
     wire["TrainingWire"]
     scriptSettings["TrainingScriptSettings"]
     launchableScript["LaunchableScript"]
-    server --> session --> wire
+    server --> batch --> session --> wire
     server -.-> scriptSettings
     server -.-> launchableScript
   end
@@ -137,7 +138,7 @@ flowchart TB
   grpcClient --- proto
 ```
 
-Shipped training entry: `schola unity train` starts `UnityGymService` (default gRPC port 8000) and a TCP client to `TrainingServer` (default port 8001). With **Run Script On Play**, entering Play Mode launches that trainer as a child process instead of using a terminal (skip with `-ScholaDisableScript`). States return in wire responses. `ITrainingStateSink` is unused by the training connector. Native Unity gRPC under `Training/Generated/` remains optional tooling. Python `GymEnv` remains one agent per env; `schola unity train` reaches one or many agents on env index `0` via SB3 `VecEnv`.
+Shipped training entry: `schola unity train` starts `UnityGymService` (default gRPC port 8000) and a TCP client to `TrainingServer` (default port 8001). With **Run Script On Play**, entering Play Mode launches that trainer as a child process instead of using a terminal (skip with `-ScholaDisableScript`). States return in wire responses. `ITrainingStateSink` is unused by the training connector. Native Unity gRPC under `Training/Generated/` remains optional tooling. Python `GymEnv` remains one agent per env; `schola unity train` reaches an ordered list of independent environments via SB3 `VecEnv`, with one or many agents per environment. Existing single-environment scenes retain index `0`.
 
 Sources: `Unity/com.amd.schola/Runtime/`, `Inference/`, `Training/`, `Training/README.md`, `Proto/GymConnector.proto`, `Resources/python/schola/unity/bridge.py`.
 
@@ -536,7 +537,7 @@ Behavior:
 - Reward and status resolve per agent (component on the agent, then DFS children; nested `ScholaAgent` subtrees are skipped so a nested agent keeps its own hooks).
 - `Reset` restores every initialize pose snapshot, clears finished agents, calls `OnEpisodeReset` on each agent's hooks, and optionally `SubmitInitialStates`.
 - `SingleAgentEnvironmentAdapter` injects `DefaultAgentId = "SingleAgent"` (same key as Unreal's single-agent adapter) and implements the finished-agent omit/revive rule locally.
-- The Python bridge forwards the agent ids Unity declares (env index `0`); it no longer injects `"SingleAgent"` itself.
+- The Python bridge forwards the agent ids Unity declares within each registered environment; it no longer injects `"SingleAgent"` itself.
 
 Sources: `Runtime/Environment/`, `Runtime/TrainingDataTypes/`, `Runtime/Common/InteractionDefinition.cs`, `Samples~/TrainingDemo/Runtime/TrainingDemoTask.cs`.
 
@@ -561,10 +562,11 @@ flowchart LR
 
   subgraph unitySide ["Unity"]
     server["TrainingServer"]
-    session["TrainingSession"]
+    batch["TrainingBatchSession"]
+    session["TrainingSession per environment"]
     wire["TrainingWire"]
     multi["IMultiAgentEnvironment"]
-    server --> session
+    server --> batch --> session
     session --> wire
     session --> multi
   end
@@ -574,10 +576,11 @@ flowchart LR
 
 Roles:
 
-1. **`TrainingServer`** — MonoBehaviour; loopback TCP (default port 8001); one request per `Update` on the main thread. Serves either `ScholaEnvironment` or `ScholaMultiAgentEnvironment`. Optionally launches a training script on Play via `TrainingScriptSettings` → `LaunchableScript`, and kills it in `StopServer` (see [§4.2](#42-run-script-on-play)).
-2. **`TrainingSession`** — Commands `start`, `definition`, `reset`, `step`, `close` against `IMultiAgentEnvironment`. Autoreset: `0=SAME_STEP`, `1=NEXT_STEP`, `2=DISABLED`. The environment is done only when every agent is done.
-3. **`TrainingWire`** — Version 2 JSON encode/decode/validate, with per-agent definition, action and state lists. Kinds: `"dict"` | `"box"` | `"discrete"` | `"multi_binary"` (`shape: [n]`, point `boolValues`).
-4. **`schola.unity.bridge`** — Hosts `GymService` gRPC (default port 8000); maps proto ↔ TCP JSON using the agent ids Unity declared.
+1. **`TrainingServer`** — MonoBehaviour; loopback TCP (default port 8001); one batch request per `Update` on the main thread. Registers an ordered list of single-agent or multi-agent environments, or retains the existing individual assignment. Optionally launches a training script on Play via `TrainingScriptSettings` → `LaunchableScript`, and kills it in `StopServer` (see [§4.2](#42-run-script-on-play)).
+2. **`TrainingBatchSession`** — Validates every environment's action map before stepping; owns one session per environment and combines their responses. Completed environments freeze in DISABLED mode. A failed operation requires an explicit full reset.
+3. **`TrainingSession`** — Commands `start`, `definition`, `reset`, `step`, `close` against one `IMultiAgentEnvironment`. Autoreset: `0=SAME_STEP`, `1=NEXT_STEP`, `2=DISABLED`. That environment is done only when every agent is done; other environments continue independently.
+4. **`TrainingWire`** — Version 2 JSON encode/decode/validate, with environment entries containing per-agent definition, action and state lists; legacy single-environment messages remain supported. Kinds: `"dict"` | `"box"` | `"discrete"` | `"multi_binary"` (`shape: [n]`, point `boolValues`).
+5. **`schola.unity.bridge`** — Hosts `GymService` gRPC (default port 8000); maps proto ↔ TCP JSON using environment indices and the agent ids Unity declared.
 
 Python `UpdateState` still carries `Reset` or `Step`. The bridge maps those to Unity `reset` / `step`. Auto-reset is a `TrainingSession` concern; environments do not auto-reset. States return in the JSON response; `ITrainingStateSink` is unused.
 
@@ -703,7 +706,7 @@ Sources: `Training/TrainingServer.cs`, `Training/TrainingScriptSettings.cs`, `Tr
 
 ### 4.3 Protocol cardinality
 
-**What to take away:** Proto and Unreal nest many envs and many agents. Unity’s shipped training stack is one env (index `0`) with one or many agents. `TrainingSession` drives `IMultiAgentEnvironment`. `ScholaMultiAgentEnvironment` returns `map<string, AgentState>` (and the matching definition and initial-state maps). `SingleAgentEnvironmentAdapter` injects the key `SingleAgent`, the same key Unreal's single-agent adapter uses, so a `ScholaEnvironment` stays one entry on that path. Python `GymEnv` still assumes 1 env, 1 agent. `GymVectorEnv` / SB3 flatten `(env, agent)` slots (shared spaces, finish together); `RayEnv` uses true multi-agent dicts.
+**What to take away:** Proto and Unreal nest many envs and many agents. Unity’s training stack serves multiple independent environments per connection, using registration indices `0` to `N-1`. `TrainingBatchSession` owns one `TrainingSession` for each `IMultiAgentEnvironment`. Each environment may contain one or many agents. `ScholaMultiAgentEnvironment` returns `map<string, AgentState>` (and the matching definition and initial-state maps). `SingleAgentEnvironmentAdapter` injects the key `SingleAgent`, the same key Unreal's single-agent adapter uses, so a `ScholaEnvironment` stays one entry on that path. Python `GymEnv` still assumes 1 env, 1 agent. `GymVectorEnv` / SB3 flatten `(env, agent)` slots (shared spaces; agents within one environment finish together, separate environments finish independently); `RayEnv` uses true multi-agent dicts.
 
 Proto message nesting (identity lives in maps and repeated env slots):
 
@@ -761,14 +764,15 @@ How Unity fits that nesting:
 
 ```mermaid
 flowchart LR
-  bridge["Python bridge forwards agent ids and env 0"]
+  bridge["Python bridge forwards environment and agent ids"]
+  batch["TrainingBatchSession ordered environment list"]
   session["TrainingSession one env"]
   multiIface["IMultiAgentEnvironment"]
   state["AgentState has no agent-id field"]
   adapter["SingleAgentEnvironmentAdapter injects SingleAgent"]
   single["ScholaEnvironment one agent"]
   multi["ScholaMultiAgentEnvironment many agents by id"]
-  bridge --> session --> multiIface --> state
+  bridge --> batch --> session --> multiIface --> state
   adapter --> multiIface
   adapter --> single
   multi --> multiIface
@@ -782,7 +786,8 @@ flowchart LR
 | Unreal `IScholaEnvironment` | Connector holds `TArray` of envs | Many (`TMap<FString, …>`) | `agent_id` string |
 | Unreal `ISingleAgentScholaEnvironment` | One | One, adapter injects `"SingleAgent"` | injected key |
 | Unity `ScholaEnvironment` | One | One | none on the C# state; adapter injects `"SingleAgent"` |
-| Unity `TrainingSession` (US4) | One | One or many | JSON agent lists; bridge maps to proto keys |
+| Unity `TrainingBatchSession` (US4) | Many independent environments | One or many | Registration index, then agent id |
+| Unity `TrainingSession` (US4) | One per batch entry | One or many | JSON agent lists; bridge maps to proto keys |
 | Unity `ScholaMultiAgentEnvironment` | One | Many | `agent_id` string |
 | Unity `SingleAgentEnvironmentAdapter` | One | One | injected key `SingleAgent` |
 | Python `GymEnv` | One | One | 1:1 wrap |
@@ -791,6 +796,14 @@ flowchart LR
 | Unity `SimpleStepper` (US5) | N/A | Many `IAgent`s, one `IPolicy` | list index, no episode |
 
 No competitive/cooperative configs exist in Unity.
+
+### Batch lifecycle and reset settings
+
+Assign the Training Server's ordered **Environments** list, or retain an existing single-environment assignment. Registration validates missing and duplicate entries; changing it requires stopping the server. All environment action maps are validated before any environment steps. If a user-defined hook fails after partial advancement, the whole batch requires an explicit reset.
+
+SAME_STEP and NEXT_STEP resets happen independently in each environment. DISABLED keeps completed environments frozen while the others continue, until all are explicitly reset. The existing single-environment DISABLED path still rejects further steps after completion.
+
+SB3 reset settings are grouped from flattened agent slots back to real environments. The first slot supplies the shared environment seed; per-agent options must agree in Python values and types. `set_options` validates lengths and element types without replacing prior settings on error and normalizes `None` to empty options. Conflicting shared options fail before any reset. This applies to sync and async adapters, including multiple protocol connections. Stepping remains sequential on Unity's main thread; there is no parallel physics simulation.
 
 ### 4.4 Optional direct gRPC (`<<optional>>`)
 
@@ -893,7 +906,7 @@ Both loops share `IAgent.Observe` / `IAgent.Act`. Only the environment/training 
 
 | Concern | Training (US3 + US4) | Inference (US5) |
 | --- | --- | --- |
-| Entry | `TrainingServer` / `TrainingSession` or direct `ScholaEnvironment` | `PolicyRunner` / `StepperRunner` |
+| Entry | `TrainingServer` / `TrainingBatchSession` / `TrainingSession` or direct `ScholaEnvironment` | `PolicyRunner` / `StepperRunner` |
 | Action source | Python trainer via bridge | `SentisPolicy.Think` |
 | Reward / terminated / truncated | Yes, via optional `IReward` / `IEpisodeStatus` | No |
 | Reset | Env `Reset` (single or multi); autoreset in `TrainingSession` | No |
@@ -1018,7 +1031,8 @@ Sources: `Source/Schola/Public/Agent/AgentInterface.h`, `Source/ScholaTraining/P
 | `AgentState` / `InitialAgentState` | US3 | implemented | Hand-written proto mirrors; no agent-id field |
 | `InteractionDefinition` | US3 | implemented | ObservationSpace + ActionSpace |
 | `ITrainingStateSink` | US4 | placeholder | Singular submit plus `SubmitStates` / `SubmitInitialStates` for agent-id maps; unused by the training connector |
-| `TrainingServer` | US4 | implemented | Loopback TCP; one request per `Update`; optional Run Script On Play |
+| `TrainingServer` | US4 | implemented | Loopback TCP; ordered environment registration; one batch request per `Update`; optional Run Script On Play |
+| `TrainingBatchSession` | US4 | implemented | Per-environment sessions, batch validation, independent reset modes, frozen completed states in DISABLED mode |
 | `TrainingScriptSettings` | US4 | implemented | Script type, Python env, builtin/custom args; builds `LaunchableScript` |
 | `BuiltinTrainingSettings` | US4 | implemented | Timesteps, seed, checkpoint, ONNX export for builtin `schola … unity train` |
 | `CustomTrainingSettings` | US4 | implemented | Launch path plus `--Name Value` args and `--Flag` flags |
@@ -1027,9 +1041,9 @@ Sources: `Source/Schola/Public/Agent/AgentInterface.h`, `Source/ScholaTraining/P
 | `ScriptArgBuilder` | US4 | implemented | Fluent `--name value` / flags; quotes paths with spaces |
 | `ScriptType` / `PythonEnvironmentType` / `PythonScriptType` | US4 | implemented | Enums mirroring Unreal script settings (no Built-in Python) |
 | `TrainingServerEditor` | US4 | implemented | Custom inspector; greys script settings until Run Script On Play |
-| `TrainingSession` | US4 | implemented | Speaks `IMultiAgentEnvironment`; autoreset when every agent is done |
-| `TrainingWire` | US4 | implemented | Version 2 per-agent lists; JSON encode/decode/validate including `multi_binary` |
-| Python `schola.unity.bridge` | US4 | implemented | Hosts `GymService`; forwards Unity agent ids; TCP JSON ↔ proto |
+| `TrainingSession` | US4 | implemented | Speaks `IMultiAgentEnvironment`; one session per environment, autoreset when every agent in that environment is done |
+| `TrainingWire` | US4 | implemented | Version 2 environment entries containing per-agent lists; legacy single-environment shape retained; encode/decode/validate including `multi_binary` |
+| Python `schola.unity.bridge` | US4 | implemented | Hosts `GymService`; forwards environment ids and Unity agent ids; TCP JSON ↔ proto |
 | `IPolicy` / `SentisPolicy` | US5 | implemented | Local ONNX; Box obs; Box/Discrete actions; no MultiBinary |
 | `PolicyRunner` | US5 | implemented | Inspector entry: agents + `ModelAsset` → Sentis + stepper |
 | `IStepper` / `SimpleStepper` / `StepperRunner` | US5 | implemented | Observe-think-act; no reward or reset |

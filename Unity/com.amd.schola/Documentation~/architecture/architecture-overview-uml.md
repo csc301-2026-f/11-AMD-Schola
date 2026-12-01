@@ -18,7 +18,7 @@ classDiagram
   class VecEnv {
     <<Python SB3>>
     one slot per agent
-    env index 0
+    environment ids 0 to N-1
   }
   class GrpcProtocol {
     <<Python>>
@@ -40,10 +40,15 @@ classDiagram
 
   %% —— Unity Training US4 ——
   class TrainingServer {
+    +RegisterEnvironments(list)
+    +StartRegisteredServer(port)
     +StartServer()
     +PumpRequests()
     +StopServer()
     +RunScriptOnPlay bool
+  }
+  class TrainingBatchSession {
+    +Handle(TrainingRequest) TrainingResponse
   }
   class TrainingSession {
     +Handle(TrainingRequest) TrainingResponse
@@ -163,7 +168,8 @@ classDiagram
   UnityGymService ..> UnityConnection
   UnityConnection ..> TrainingServer : loopback TCP
 
-  TrainingServer --> TrainingSession
+  TrainingServer --> TrainingBatchSession
+  TrainingBatchSession "1" *-- "1..*" TrainingSession : per environment
   TrainingServer ..> TrainingScriptSettings : Run Script On Play
   TrainingScriptSettings ..> LaunchableScript
   TrainingSession ..> TrainingWire
@@ -197,7 +203,7 @@ classDiagram
   SimpleStepper --> IAgent
 ```
 
-**Cardinality:** One Unity environment on the wire (index 0). Agents are keyed by id; the adapter injects `"SingleAgent"`. Python `GymEnv` stays one agent per env; `schola unity train` uses SB3 `VecEnv` and can train many agents on that single env (shared policy).
+**Cardinality:** One training connection serves an ordered environment list, with stable IDs `0` to `N-1` and agent IDs scoped within each environment. `TrainingBatchSession` owns one `TrainingSession` per environment, so episodes finish and reset independently. Existing single-environment scenes keep ID `0`. The single-agent adapter injects `"SingleAgent"`. SB3 flattens `(environment, agent)` slots with shared spaces; agents within one environment must finish together, while separate environments may finish at different times. Python `GymEnv` remains a one-agent, one-environment wrapper.
 
 **Sensor/actuator lists:** `ScholaAgent` stores concrete `PositionSensor` / `TranslateActuator` lists, not `ISensor` / `IActuator`. New sensor or actuator types require an agent code change.
 
@@ -273,20 +279,26 @@ Sources: `Runtime/Spaces/`, `Runtime/Points/`, `Training/TrainingWire.cs`.
 sequenceDiagram
   participant Py as UnityGymService / bridge
   participant Srv as TrainingServer
+  participant Batch as TrainingBatchSession
   participant Ses as TrainingSession
   participant Env as IMultiAgentEnvironment
   participant Ag as ScholaAgent
 
   Py->>Srv: TCP JSON step (VERSION 2)
-  Srv->>Ses: Handle(step)
+  Srv->>Batch: Handle(step)
+  Batch->>Batch: validate every environment action map
+  loop each registered environment
+    Batch->>Ses: Handle(environment step)
   Ses->>Env: Step(actions by agent id)
   Env->>Ag: Act then Observe
   Env-->>Ses: AgentState map
-  Ses-->>Srv: TrainingResponse
+    Ses-->>Batch: per-agent states and optional reset states
+  end
+  Batch-->>Srv: combined environment responses
   Srv-->>Py: length-prefixed JSON
 ```
 
-`TrainingSession` may autoreset when every agent is done. Environments do not auto-reset inside `Step`.
+Each `TrainingSession` may autoreset when every agent in its environment is done. Other environments continue independently. In DISABLED mode, the batch session freezes completed environments until an explicit reset. Invalid actions are rejected before any environment steps; a failed operation requires a full reset. Environments do not auto-reset inside `Step`.
 
 ---
 

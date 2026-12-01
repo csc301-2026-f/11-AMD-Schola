@@ -19,6 +19,11 @@ pytestmark = pytest.mark.skipif(
     reason="Two-environment Unity host not requested",
 )
 
+single_agent_host = pytest.mark.skipif(
+    os.environ.get("SCHOLA_TEST_UNITY_AGENTS", "1") != "1",
+    reason="Single-agent environments required",
+)
+
 
 @pytest.fixture
 def adapter():
@@ -29,6 +34,7 @@ def adapter():
 @pytest.mark.parametrize(
     "mode", [AutoResetType.SAME_STEP, AutoResetType.NEXT_STEP, AutoResetType.DISABLED]
 )
+@single_agent_host
 def test_real_unity_independent_termination_truncation_and_resets(adapter, mode):
     protocol = GrpcProtocol("127.0.0.1", adapter.port)
     protocol.start()
@@ -90,6 +96,7 @@ def test_real_unity_independent_termination_truncation_and_resets(adapter, mode)
         protocol.close()
 
 
+@single_agent_host
 def test_real_unity_invalid_second_action_requires_reset_before_recovery(adapter):
     protocol = GrpcProtocol("127.0.0.1", adapter.port)
     protocol.start()
@@ -119,6 +126,7 @@ def test_real_unity_invalid_second_action_requires_reset_before_recovery(adapter
         protocol.close()
 
 
+@single_agent_host
 def test_real_unity_sb3_keeps_reset_observations_and_terminal_observations_separate(
     adapter,
 ):
@@ -149,6 +157,7 @@ def test_real_unity_sb3_keeps_reset_observations_and_terminal_observations_separ
         env.close()
 
 
+@single_agent_host
 def test_real_unity_vectorized_ppo_saves_reloadable_checkpoint(adapter, tmp_path):
     sb3 = pytest.importorskip("stable_baselines3")
     from schola.sb3.env import VecEnv
@@ -180,5 +189,60 @@ def test_real_unity_vectorized_ppo_saves_reloadable_checkpoint(adapter, tmp_path
         assert observations["position"].shape == (2, 3)
         assert np.isfinite(observations["position"]).all()
         assert np.isfinite(rewards).all()
+    finally:
+        env.close()
+
+
+@pytest.mark.skipif(
+    os.environ.get("SCHOLA_TEST_UNITY_AGENTS") != "2",
+    reason="Two agents per environment required",
+)
+def test_real_unity_two_teams_keep_four_slots_and_train_with_seed(adapter, tmp_path):
+    sb3 = pytest.importorskip("stable_baselines3")
+    from schola.sb3.env import VecEnv
+    from schola.sb3.utils import VecMergeDictActionWrapper
+
+    env = VecMergeDictActionWrapper(
+        VecEnv(ExternalSimulator(), GrpcProtocol("127.0.0.1", adapter.port))
+    )
+    try:
+        assert env.num_envs == 4
+        observations = env.reset()
+        ids = env.id_manager.id_list
+        for slot, (environment, agent) in enumerate(ids):
+            np.testing.assert_allclose(
+                observations["position"][slot],
+                [0, 0, environment * 2 + int(agent.rsplit("_", 1)[1])],
+            )
+        actions = np.array(
+            [[0.1 if environment == 0 else 0, 0, 0] for environment, _ in ids],
+            dtype=np.float32,
+        )
+        for tick in range(1, 5):
+            _, _, done, info = env.step(actions)
+            assert done.tolist() == [
+                tick % 2 == 0 if environment == 0 else tick == 4
+                for environment, _ in ids
+            ]
+            for slot, (environment, _) in enumerate(ids):
+                if done[slot]:
+                    assert info[slot]["TimeLimit.truncated"] == (environment == 1)
+        model = sb3.PPO(
+            "MultiInputPolicy",
+            env,
+            n_steps=8,
+            batch_size=16,
+            n_epochs=1,
+            seed=7,
+            device="cpu",
+        )
+        model.learn(total_timesteps=64)
+        assert model.num_timesteps == 64
+        checkpoint = tmp_path / "two_teams_ppo.zip"
+        model.save(checkpoint)
+        loaded = sb3.PPO.load(checkpoint, env=env, device="cpu")
+        actions, _ = loaded.predict(env.reset(), deterministic=True)
+        assert actions.shape == (4, 3) and np.isfinite(actions).all()
+        env.step(actions)
     finally:
         env.close()

@@ -106,9 +106,7 @@ namespace AMD.Schola.Tests.Training
                     )
             );
             Assert.That(definition.EnvironmentDefinitions, Has.Count.EqualTo(1));
-            var ids = new List<string>(
-                definition.EnvironmentDefinitions[0].AgentDefinitions.Keys
-            );
+            var ids = new List<string>(definition.EnvironmentDefinitions[0].AgentDefinitions.Keys);
             ids.Sort(StringComparer.Ordinal);
             return string.Join(",", ids);
         }

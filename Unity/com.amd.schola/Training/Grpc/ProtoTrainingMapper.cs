@@ -42,39 +42,90 @@ namespace AMD.Schola.Training
             return definition;
         }
 
-        public static global::Schola.State ToTrainingState(TrainingResponse response)
+        /// <summary>Preserves registration order, including the one-environment fallback.</summary>
+        public static global::Schola.TrainingDefinition ToTrainingDefinition(
+            TrainingResponse response
+        )
+        {
+            var definition = new global::Schola.TrainingDefinition();
+            foreach (var environment in Environments(response))
+                definition.EnvironmentDefinitions.Add(
+                    ToTrainingDefinition(environment.agents).EnvironmentDefinitions[0]
+                );
+            return definition;
+        }
+
+        static TrainingEnvironmentResponse[] Environments(TrainingResponse response)
         {
             if (response == null || !response.ok)
                 throw new ArgumentException(response?.error ?? "Training request failed.");
-            var state = new global::Schola.State();
-            var environment = new global::Schola.EnvironmentState();
-            foreach (var item in response.states ?? Array.Empty<TrainingAgentState>())
-            {
-                var agent = new global::Schola.AgentState
+            if (response.environments == null || response.environments.Length == 0)
+                return new[]
                 {
-                    Observations = ToProtoPoint(item.observations),
-                    Reward = item.reward,
-                    Terminated = item.terminated,
-                    Truncated = item.truncated,
+                    new TrainingEnvironmentResponse
+                    {
+                        id = 0,
+                        agents = response.agents,
+                        states = response.states,
+                        hasInitial = response.hasInitial,
+                        initialStates = response.initialStates,
+                    },
                 };
-                CopyInfo(item.info, agent.Info);
-                environment.AgentStates[item.id] = agent;
+            for (var i = 0; i < response.environments.Length; i++)
+                if (response.environments[i] == null || response.environments[i].id != i)
+                    throw new ArgumentException("Environment ids must match registration order.");
+            return response.environments;
+        }
+
+        public static global::Schola.State ToTrainingState(TrainingResponse response)
+        {
+            var state = new global::Schola.State
+            {
+                TrainingState = new global::Schola.TrainingState(),
+            };
+            foreach (var entry in Environments(response))
+            {
+                var environment = new global::Schola.EnvironmentState();
+                foreach (var item in entry.states ?? Array.Empty<TrainingAgentState>())
+                {
+                    var agent = new global::Schola.AgentState
+                    {
+                        Observations = ToProtoPoint(item.observations),
+                        Reward = item.reward,
+                        Terminated = item.terminated,
+                        Truncated = item.truncated,
+                    };
+                    CopyInfo(item.info, agent.Info);
+                    environment.AgentStates[item.id] = agent;
+                }
+                state.TrainingState.EnvironmentStates.Add(environment);
+                if (entry.hasInitial)
+                {
+                    state.InitialState ??= new global::Schola.InitialState();
+                    state.InitialState.EnvironmentStates[entry.id] = ToInitialEnvironmentState(
+                        entry.initialStates
+                    );
+                }
             }
-            state.TrainingState = new global::Schola.TrainingState();
-            state.TrainingState.EnvironmentStates.Add(environment);
-            if (response.hasInitial)
-                state.InitialState = ToInitialState(response.initialStates);
             return state;
         }
 
         public static global::Schola.State ToInitialStateResponse(TrainingResponse response)
         {
-            if (response == null || !response.ok)
-                throw new ArgumentException(response?.error ?? "Training request failed.");
-            return new global::Schola.State { InitialState = ToInitialState(response.states) };
+            var state = new global::Schola.State
+            {
+                InitialState = new global::Schola.InitialState(),
+            };
+            foreach (var entry in Environments(response))
+                state.InitialState.EnvironmentStates[entry.id] = ToInitialEnvironmentState(
+                    entry.states
+                );
+            return state;
         }
 
-        static global::Schola.InitialState ToInitialState(TrainingAgentState[] agents)
+        static global::Schola.InitialEnvironmentState ToInitialEnvironmentState(
+            TrainingAgentState[] agents
+        )
         {
             var environment = new global::Schola.InitialEnvironmentState();
             foreach (var item in agents ?? Array.Empty<TrainingAgentState>())
@@ -86,9 +137,7 @@ namespace AMD.Schola.Training
                 CopyInfo(item.info, agent.Info);
                 environment.AgentStates[item.id] = agent;
             }
-            var initial = new global::Schola.InitialState();
-            initial.EnvironmentStates[0] = environment;
-            return initial;
+            return environment;
         }
 
         static void CopyInfo(

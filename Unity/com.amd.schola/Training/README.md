@@ -2,7 +2,8 @@
 
 This folder contains the Unity-side training connection. `GrpcTrainingServer`
 hosts Schola's `GymService` in-process and dispatches requests to
-`TrainingSession` on Unity's main thread. The session speaks
+`TrainingBatchSession` on Unity's main thread. It owns one `TrainingSession` per
+registered environment. Each session speaks
 `IScholaEnvironment`, where a lone agent with no id is called `SingleAgent`.
 
 Unity follows Unreal's communication strategy: the engine hosts Schola's
@@ -14,12 +15,17 @@ Unity follows Unreal's communication strategy: the engine hosts Schola's
   work; `Update` runs at most one request per frame on the main thread.
 - `Grpc/GymServiceImpl.cs` implements `StartGymConnector`,
   `RequestTrainingDefinition` and `UpdateState`, mapping protobuf onto
-  `TrainingSession` through `ProtoTrainingMapper`.
+  `TrainingBatchSession` through `ProtoTrainingMapper`, preserving ordered
+  environment ids and per-environment reset observations.
+- `TrainingBatchSession.cs` validates a whole batch before stepping, routes
+  independent episode lifecycles, and requires a full reset after a failed step.
+  The **Environments** Inspector list defines ids in registration order; an empty
+  list retains the assigned/local single-environment fallback.
 - `TrainingSession.cs` drives `IScholaEnvironment` (a lone agent with no id is
   called `SingleAgent`) and implements
   reset modes, episode completion and action validation. `TrainingWire.cs` holds
   the in-memory request/response types and space/point conversions it uses.
-- `Generated/` holds C# bindings for `Proto/`; `Plugins/Grpc/` holds the
+- `Generated/` holds C# bindings for `Proto/`; `../Plugins/Grpc/` holds the
   Grpc.Core runtime.
 
 Enter Play Mode on a scene with the component, then:

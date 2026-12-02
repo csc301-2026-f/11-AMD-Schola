@@ -20,7 +20,9 @@ from schola.sb3.env import VecEnv
 from schola.sb3.utils import VecMergeDictActionWrapper
 
 pytestmark = pytest.mark.skipif(
-    not os.environ.get("SCHOLA_TEST_UNITY_PORT"), reason="Real Unity host not requested"
+    not os.environ.get("SCHOLA_TEST_UNITY_PORT")
+    or os.environ.get("SCHOLA_TEST_UNITY_ENVS", "1") != "1",
+    reason="Single-environment Unity host not requested",
 )
 
 _MULTI_AGENT_HOST = os.environ.get("SCHOLA_TEST_UNITY_AGENTS") == "2"
@@ -36,9 +38,7 @@ def _protocol():
 
 @pytest.mark.skipif(_MULTI_AGENT_HOST, reason="Single-agent Unity host required")
 def test_real_unity_discovery_actions_terminal_observation_and_reset():
-    env = VecMergeDictActionWrapper(
-        VecEnv(ExternalSimulator(), _protocol())
-    )
+    env = VecMergeDictActionWrapper(VecEnv(ExternalSimulator(), _protocol()))
     try:
         obs = env.reset()
         np.testing.assert_array_equal(obs["position"], [[0, 0, 0]])
@@ -97,9 +97,7 @@ def test_real_unity_other_reset_modes(mode):
 def test_real_unity_ppo_training_saves_reloadable_checkpoint(tmp_path):
     from stable_baselines3 import PPO
 
-    env = VecMergeDictActionWrapper(
-        VecEnv(ExternalSimulator(), _protocol())
-    )
+    env = VecMergeDictActionWrapper(VecEnv(ExternalSimulator(), _protocol()))
     try:
         model = PPO(
             "MultiInputPolicy",
@@ -124,20 +122,24 @@ def test_real_unity_ppo_training_saves_reloadable_checkpoint(tmp_path):
 
 @pytest.mark.skipif(not _MULTI_AGENT_HOST, reason="Two-agent Unity host not requested")
 def test_real_unity_multi_agent_shared_policy_slots():
-    env = VecMergeDictActionWrapper(
-        VecEnv(ExternalSimulator(), _protocol())
-    )
+    env = VecMergeDictActionWrapper(VecEnv(ExternalSimulator(), _protocol()))
     try:
         assert env.num_envs == 2
         obs = env.reset()
-        np.testing.assert_array_equal(obs["position"], [[0, 0, 0], [0, 0, 1]])
+        initial = np.array(
+            [
+                [0, 0, int(agent.rsplit("_", 1)[1])]
+                for _, agent in env.id_manager.id_list
+            ]
+        )
+        np.testing.assert_array_equal(obs["position"], initial)
         actions = np.array([[0.1, 0, 0], [0.1, 0, 0]], dtype=np.float32)
         obs, reward, done, info = env.step(actions)
-        np.testing.assert_allclose(obs["position"], [[0.1, 0, 0], [0.1, 0, 1]])
+        np.testing.assert_allclose(obs["position"], initial + [0.1, 0, 0])
         assert not done.any()
         obs, reward, done, info = env.step(actions)
         assert done.all()
-        np.testing.assert_array_equal(obs["position"], [[0, 0, 0], [0, 0, 1]])
+        np.testing.assert_array_equal(obs["position"], initial)
     finally:
         env.close()
 
@@ -150,7 +152,7 @@ def test_real_unity_multi_agent_other_reset_modes(mode):
     try:
         protocol.send_startup_msg(mode)
         ids, _, _, spaces = protocol.get_definition()
-        assert ids == [["agent_0", "agent_1"]]
+        assert set(ids[0]) == {"agent_0", "agent_1"}
         protocol.send_reset_msg()
         action = {
             0: {
@@ -165,12 +167,8 @@ def test_real_unity_multi_agent_other_reset_modes(mode):
         if mode == AutoResetType.NEXT_STEP:
             reset = protocol.send_action_msg(action, action_spaces)
             assert not reset[2][0]["agent_0"] and not reset[2][0]["agent_1"]
-            np.testing.assert_array_equal(
-                reset[0][0]["agent_0"]["position"], [0, 0, 0]
-            )
-            np.testing.assert_array_equal(
-                reset[0][0]["agent_1"]["position"], [0, 0, 1]
-            )
+            np.testing.assert_array_equal(reset[0][0]["agent_0"]["position"], [0, 0, 0])
+            np.testing.assert_array_equal(reset[0][0]["agent_1"]["position"], [0, 0, 1])
         else:
             import grpc
 

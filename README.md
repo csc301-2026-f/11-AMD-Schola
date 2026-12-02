@@ -39,6 +39,7 @@ Jump to [About](#about-this-project) · [What's new in D4](#whats-new-in-d4) · 
 At D3 (tag `D3`) training worked for one agent at a time and had to be started from a terminal. Both limits are now gone.
 
 - **Several agents in one scene.** `ScholaEnvironment` runs any number of agents, each under its own id, and applies every agent's action before any agent observes ([#28](https://github.com/csc301-2026-f/11-AMD-Schola/pull/28)). `schola unity train` can train these scenes, and the Training Demo sample now includes a two-agent scene ([#32](https://github.com/csc301-2026-f/11-AMD-Schola/pull/32)).
+- **Multiple environments on one training connection.** The gRPC Training Server accepts an ordered **Environments** list, routes one session per environment, and returns their states together. Environments can finish and auto-reset independently; each can contain one or several agents. Existing single-environment scenes still work. See the [training guide](Unity/com.amd.schola/Documentation~/training.md#multiple-environments-on-one-connection).
 - **Finished agents behave as they do in Unreal.** An agent that finishes early stops moving and keeps reporting its last state, the episode ends only when every agent is done, and an action sent to a finished agent brings it back. This holds in all three of Schola's reset modes ([#32](https://github.com/csc301-2026-f/11-AMD-Schola/pull/32)).
 - **Binary choices.** A new MultiBinary space carries on and off values as real booleans instead of zeros and ones in a Box ([#25](https://github.com/csc301-2026-f/11-AMD-Schola/pull/25)).
 - **Start training from Unity.** The gRPC Training Server can launch the Python trainer itself when you press Play, so no terminal is needed ([#31](https://github.com/csc301-2026-f/11-AMD-Schola/pull/31)).
@@ -52,7 +53,7 @@ How the product changed between D2 and D3 is described in [`deliverables/D3/prod
 | Feedback | What we did |
 | --- | --- |
 | AMD (3 November) explained that a Box holding 0 and 1 does not mean the same thing to a trainer as a binary space. | MultiBinary spaces and points now exist on both the Unity and Python sides, and empty or malformed ones are rejected ([#25](https://github.com/csc301-2026-f/11-AMD-Schola/pull/25)). |
-| AMD (3 November) recommended that the Gym service collect every environment's state and send it as one batch, rather than each environment submitting state through its own callback. | `TrainingSession` steps the environment, takes one state per agent from the result and returns them together in one response. There is no per-environment callback, and the unused `ITrainingStateSink` placeholder has been removed. |
+| AMD (3 November) recommended that the Gym service collect every environment's state and send it as one batch, rather than each environment submitting state through its own callback. | `TrainingBatchSession` steps the registered environments through their individual sessions and returns their agent states together in one response. There is no per-environment callback, and the unused `ITrainingStateSink` placeholder has been removed. |
 | AMD (3 November) explained why automatic reset matters for vectorized training. | All three reset modes (same step, next step and disabled) are implemented and tested, including in scenes with several agents. |
 | AMD (3 November) said truncation limits belong to the environment developer. | Each scene decides when an episode ends through its own `IEpisodeStatus` component, and the package sets no fixed step limit. |
 | AMD (3 November) agreed that batched inference could wait. | It is still planned, and `SentisPolicy` runs one agent per call today. |
@@ -172,8 +173,9 @@ flowchart LR
         Agent --> Actuators["Actuators"]
         Agent --> Env["ScholaEnvironment"]
         Hooks["Reward and episode-status<br/>components"] --> Env
-        Env --> Session["TrainingSession"]
-        Session --> GrpcServer["GrpcTrainingServer<br/>GymService :8000"]
+        Env --> Session["TrainingSession per environment"]
+        Session --> Batch["TrainingBatchSession"]
+        Batch --> GrpcServer["GrpcTrainingServer<br/>GymService :8000"]
         Model[("ONNX model")] --> Runner["PolicyRunner + SentisPolicy"]
         Runner --> Agent
     end
@@ -187,7 +189,7 @@ flowchart LR
 
 - **Agent layer** in `Runtime/`. `ScholaAgent` combines the readings of its sensors into one named group of observations and passes each part of an action to the matching actuator. Spaces describe the shape of the data (Box, Discrete, MultiBinary and Dict) and points hold actual values, which mirrors Schola's protocol files in `Proto/`.
 - **Episode layer** in `Runtime/Environment/`. On reset an environment puts every object back where it started. On each step it applies the actions, asks each agent's reward and episode-status components for results, and then reads fresh observations.
-- **Training layer** in `Training/`. As in Unreal, Unity hosts Schola's gRPC `GymService` itself. `GrpcTrainingServer` receives each RPC on a gRPC thread and hands it to `TrainingSession` on Unity's main thread, and Python trainers connect with Schola's existing `GrpcProtocol`, the same client they use for Unreal.
+- **Training layer** in `Training/`. As in Unreal, Unity hosts Schola's gRPC `GymService` itself. `GrpcTrainingServer` receives each RPC on a gRPC thread and hands it to `TrainingBatchSession` and one `TrainingSession` per registered environment on Unity's main thread, and Python trainers connect with Schola's existing `GrpcProtocol`, the same client they use for Unreal.
 - **Inference layer** in `Inference/` and `Runtime/Steppers/`. `PolicyRunner` sets up a `SimpleStepper` that observes, asks `SentisPolicy` to run the ONNX model with Unity's Inference Engine, and acts, once every **Frames Per Step** frames (every frame by default).
 
 The interfaces (`IAgent`, `ISensor`, `IActuator`, `IScholaEnvironment`, `IPolicy` and `IStepper`) follow Unreal Schola's, so someone who knows the Unreal plugin will recognise each piece. One `ScholaEnvironment` component serves one agent or many, and every agent is keyed by an id. A lone agent with no id is called `SingleAgent`, just as in Unreal, so one training path serves both kinds of scene. Only `TrainingSession` decides what happens to an agent that finishes before the others, which keeps that rule in one place.
@@ -275,7 +277,7 @@ This section is for whoever continues the project, whether that is AMD or a new 
 | --- | --- | --- |
 | `Unity/com.amd.schola/Runtime/` | `AMD.Schola.Runtime` | Agents, sensors, actuators, spaces, points, environments and steppers. It depends on nothing else in the package. |
 | `Unity/com.amd.schola/Inference/` | `AMD.Schola.Inference` | `SentisPolicy` and `PolicyRunner`, which use Unity Inference Engine |
-| `Unity/com.amd.schola/Training/` | `AMD.Schola.Training` (+ Editor `Grpc` / `Generated`) | `GrpcTrainingServer` and `GymServiceImpl`, `TrainingSession`, `TrainingWire`, generated protobuf bindings, and the trainer launcher in `Training/Editor/` |
+| `Unity/com.amd.schola/Training/` | `AMD.Schola.Training` (+ Editor `Grpc` / `Generated`) | `GrpcTrainingServer` and `GymServiceImpl`, `TrainingBatchSession`, `TrainingSession`, `TrainingWire`, generated protobuf bindings, and the trainer launcher in `Training/Editor/` |
 | `Unity/com.amd.schola/Tests/` | `AMD.Schola.Tests.EditMode` and `AMD.Schola.Tests.Training` | The Unity tests |
 | `Unity/com.amd.schola/Samples~/TrainingDemo/` | Sample runtime, editor and test assemblies | The Training Demo sample, with its scripts, scene builders, `Scenes/`, `Materials/`, bundled `Models/` and tests. Unity skips folders whose names end in `~` until a user imports the sample, so CI does not build or test this code. |
 | `Unity/com.amd.schola/Documentation~/` | None | The [setup guide](Unity/com.amd.schola/Documentation~/setup.md), [training guide](Unity/com.amd.schola/Documentation~/training.md), [Danger Zone guide](Unity/com.amd.schola/Documentation~/danger-zone.md) and the [validation record](Unity/com.amd.schola/Documentation~/validation.md) |

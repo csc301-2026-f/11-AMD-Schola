@@ -134,16 +134,24 @@ finally:
 
 Unity serves the shared `.proto` messages from `Proto/` using C# bindings
 generated into `Training/Generated/`. `GymServiceImpl` maps each RPC onto
-`TrainingSession`, the main-thread driver that steps the environment.
+`TrainingBatchSession`, which routes each registered environment to its own
+`TrainingSession` on the main thread.
 
 ## Scope and lifecycle
 
-- One environment, ID **0**, per endpoint. The environment may declare one or
-  many agents. A lone agent with no id is presented under the id
-  **SingleAgent**. With several agents, an agent with no id uses its
-  GameObject name.
-  Run independent Unity instances/ports for independent endpoints. In-process
-  vector environments are outside this implementation.
+- One or more environments per endpoint. Assign **Environments** on the gRPC
+  Training Server in a fixed order: the first is ID **0**, then **1**, and so on.
+  Each entry is a separate `ScholaEnvironment` with its own agent hierarchy and
+  episode state. Stop training before changing this list. An empty list keeps
+  existing scenes working: the **Environment** field, or the component on the
+  server's GameObject, serves as environment **0**.
+  Each environment may declare one or many agents. A lone agent with no id is
+  **SingleAgent**; with several agents, a blank id uses the GameObject name.
+  Agent ids need only be unique inside their own environment. Provide one step
+  entry per registered environment. A reset resets every registered environment;
+  omitted per-environment settings use defaults. Unknown reset ids are rejected.
+  The server validates every environment's actions before any environment steps.
+  These environments advance sequentially on the main thread, not in parallel.
 - Supported values/spaces: **Dict**, **Box** with FLOAT32, **Discrete**, and
   **MultiBinary**. Unsupported types, mismatched action keys/shapes/lengths,
   NaN/infinity, and actions outside declared bounds fail the RPC with a gRPC
@@ -160,8 +168,11 @@ generated into `Training/Generated/`. `GymServiceImpl` maps each RPC onto
 - **SAME_STEP** (SB3 default): when every agent is done, return final states and
   separate reset observations for every agent in the same response.
   **NEXT_STEP**: the next step ignores its actions and returns the reset state
-  for every agent with zero reward and cleared flags. **DISABLED**: reject
-  further steps after episode end until explicit reset.
+  for every agent with zero reward and cleared flags. Each environment completes
+  and auto-resets independently. **DISABLED**: a completed environment in a batch
+  stays frozen and repeats its final state while other environments continue;
+  an explicit reset starts all environments again. The single-environment path
+  retains its existing behavior of rejecting further steps until explicit reset.
 - Reset seeds/options are forwarded to `Seed`/`SetOptions` (options only when
   the request has some). The current
   `ScholaEnvironment` implements those as no-ops; randomized seeded resets require environment support. The Python seed
@@ -182,6 +193,24 @@ generated into `Training/Generated/`. `GymServiceImpl` maps each RPC onto
   `DEADLINE_EXCEEDED`; start/reset to resume. Stopping Play Mode shuts the server
   down and releases queued work. No gRPC thread reads or mutates Unity scene
   state.
+
+## Multiple environments on one connection
+
+1. Create a separate GameObject with a `ScholaEnvironment` for each episode.
+   Put each environment's agents and hooks under its own root. Separate the
+   roots spatially so their scenes do not overlap.
+2. Add one **Schola > gRPC Training Server** and populate its **Environments**
+   list in the desired order. This list takes priority over **Environment**.
+3. Enter Play Mode and run the usual `schola unity train --port 8000` command.
+   For SB3, all agents across the connection must share compatible spaces, and
+   agents within each environment must finish together. Different environments
+   can finish on different steps. Two environments with two agents each produce
+   four SB3 slots. This batches training environments; policy inference batching
+   is a separate feature.
+
+Code can start custom `IScholaEnvironment` implementations with
+`server.StartServer(environments, port)`; the server snapshots their order and
+rejects null or duplicate entries. Existing single-environment overloads remain.
 
 ## Multi-agent training
 
@@ -222,12 +251,22 @@ installed Editor with `-batchmode -nographics -projectPath <project>` and
 `-executeMethod AMD.Schola.Tests.Training.TrainingIntegrationHost.Run`. Set
 `SCHOLA_TEST_UNITY_PORT` to an unused port in both the Editor process and test
 terminal. Set `SCHOLA_TEST_UNITY_AGENTS=2` on the Editor process for the
-two-agent live tests (omit it for the single-agent suite). Once the Editor log
+two-agent live tests (omit it for the single-agent suite). Set
+`SCHOLA_TEST_UNITY_ENVS=2` in both processes for the vectorized tests. Once the Editor log
 contains `SCHOLA_US4_READY:<port>`, run:
 
 ```powershell
 python -m pytest Test/unity --confcutdir=Test/unity -n 0
 ```
+
+Repeat with a freshly started host for each `(SCHOLA_TEST_UNITY_ENVS,
+SCHOLA_TEST_UNITY_AGENTS)` combination: `(1,1)`, `(1,2)`, `(2,1)`, `(2,2)`.
+Use matching variables in the Editor and Python terminal. `test_unity_live.py`
+covers one environment; `test_vectorized_unity_live.py` covers two. Both connect
+directly through `GrpcProtocol(..., credential_mode="insecure")`.
+EditMode regressions also cover null/empty environment arrays, a real
+`JsonUtility` round trip, per-environment seeds/options, all reset modes, and
+rejection of an invalid second action before either environment moves.
 
 The integration host uses real agent, sensor, actuator, environment and gRPC
 training server components. It pumps requests through Editor updates rather than

@@ -6,6 +6,6 @@
         "AMD.Schola.Training",
         "AMD.Schola.Training.Generated"
     ],
-    "includePlatforms": ["Editor"],
+    "defineConstraints": ["UNITY_EDITOR"],
     "autoReferenced": true
 }

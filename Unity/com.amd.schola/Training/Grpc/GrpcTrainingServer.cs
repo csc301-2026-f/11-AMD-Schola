@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -18,7 +19,7 @@ namespace AMD.Schola.Training
     /// Default port is 8000. Pass <c>-ScholaPort=</c> on the Unity command line to override,
     /// matching Unreal. gRPC callbacks only enqueue work; environment ops run in
     /// <see cref="Update"/> / <see cref="PumpRequests"/> on the main thread.
-    /// Serves the assigned <see cref="ScholaEnvironment"/>, or the one on this GameObject
+    /// Serves an ordered list of <see cref="ScholaEnvironment"/>s. With no list, uses the assigned environment or the one on this GameObject
     /// when none is assigned. Native Grpc.Core plugins are Editor-only in v1.
     /// </remarks>
     [DisallowMultipleComponent]
@@ -27,6 +28,17 @@ namespace AMD.Schola.Training
     {
         [SerializeField]
         ScholaEnvironment m_Environment;
+
+        [
+            SerializeField,
+            Tooltip(
+                "Ordered environments on this connection. Leave empty to use Environment or the local ScholaEnvironment."
+            )
+        ]
+        ScholaEnvironment[] m_Environments = Array.Empty<ScholaEnvironment>();
+
+        IReadOnlyList<IScholaEnvironment> m_RegisteredEnvironments =
+            Array.Empty<IScholaEnvironment>();
 
         [SerializeField]
         int m_Port = 8000;
@@ -42,7 +54,7 @@ namespace AMD.Schola.Training
 
         LaunchableScript m_Script;
         Server m_GrpcServer;
-        TrainingSession m_Session;
+        TrainingBatchSession m_Session;
         readonly ConcurrentQueue<Pending> m_Requests = new ConcurrentQueue<Pending>();
         volatile bool m_Running;
         int m_TimeoutMilliseconds;
@@ -59,7 +71,56 @@ namespace AMD.Schola.Training
         public bool IsRunning => m_Running;
         public int BoundPort { get; private set; }
         public string LastConnectionError { get; private set; }
-        internal TrainingSession Session => m_Session;
+        internal TrainingBatchSession Session => m_Session;
+
+        /// <summary>Environment ids are their indices in this immutable running snapshot.</summary>
+        public IReadOnlyList<IScholaEnvironment> RegisteredEnvironments => m_RegisteredEnvironments;
+
+        /// <summary>Configure the Inspector list before starting the server.</summary>
+        public void SetEnvironments(IEnumerable<ScholaEnvironment> environments)
+        {
+            if (m_Running)
+                throw new InvalidOperationException(
+                    "Stop the server before changing environments."
+                );
+            if (environments == null)
+                throw new ArgumentNullException(nameof(environments));
+            var snapshot = environments.ToArray();
+            ValidateEnvironments(snapshot);
+            m_Environments = snapshot;
+        }
+
+        static IScholaEnvironment[] ValidateEnvironments(
+            IReadOnlyList<IScholaEnvironment> environments
+        )
+        {
+            if (environments == null || environments.Count == 0)
+                throw new ArgumentException(
+                    "Register at least one environment.",
+                    nameof(environments)
+                );
+            var snapshot = new IScholaEnvironment[environments.Count];
+            for (var i = 0; i < environments.Count; i++)
+            {
+                var environment = environments[i];
+                if (
+                    environment == null
+                    || (environment is UnityEngine.Object component && component == null)
+                )
+                    throw new ArgumentException(
+                        "Registered environments cannot be null.",
+                        nameof(environments)
+                    );
+                for (var j = 0; j < i; j++)
+                    if (ReferenceEquals(snapshot[j], environment))
+                        throw new ArgumentException(
+                            "An environment cannot be registered twice.",
+                            nameof(environments)
+                        );
+                snapshot[i] = environment;
+            }
+            return snapshot;
+        }
 
         public bool RunScriptOnPlay
         {
@@ -79,13 +140,20 @@ namespace AMD.Schola.Training
 
         public void StartServer()
         {
-            if (m_Environment == null)
-                m_Environment = GetComponent<ScholaEnvironment>();
-            if (m_Environment == null)
-                throw new InvalidOperationException(
-                    "Assign a ScholaEnvironment to the gRPC training server."
-                );
-            StartServer(m_Environment, ResolvePort(m_Port), m_RequestTimeoutSeconds);
+            if (m_Running)
+                return;
+            if (m_Environments != null && m_Environments.Length > 0)
+                StartServer(m_Environments, ResolvePort(m_Port), m_RequestTimeoutSeconds);
+            else
+            {
+                if (m_Environment == null)
+                    m_Environment = GetComponent<ScholaEnvironment>();
+                if (m_Environment == null)
+                    throw new InvalidOperationException(
+                        "Assign a ScholaEnvironment to the gRPC training server."
+                    );
+                StartServer(m_Environment, ResolvePort(m_Port), m_RequestTimeoutSeconds);
+            }
 
             // Passing -ScholaDisableScript on the command line overrides the setting
             if (m_RunScriptOnPlay && !IsScriptDisabledOnCommandLine() && !IsScriptRunning)
@@ -112,10 +180,22 @@ namespace AMD.Schola.Training
             int requestTimeoutSeconds = 30
         )
         {
+            StartServer(new[] { environment }, port, requestTimeoutSeconds);
+        }
+
+        /// <summary>Start an ordered batch on Unity's main thread. All entries share one connection.</summary>
+        public void StartServer(
+            IReadOnlyList<IScholaEnvironment> environments,
+            int port,
+            int requestTimeoutSeconds = 30
+        )
+        {
             if (m_Running)
                 return;
             ValidateEndpoint(port, requestTimeoutSeconds);
-            Listen(new TrainingSession(environment), port, requestTimeoutSeconds);
+            var snapshot = ValidateEnvironments(environments);
+            m_RegisteredEnvironments = Array.AsReadOnly(snapshot);
+            Listen(new TrainingBatchSession(snapshot), port, requestTimeoutSeconds);
         }
 
         static void ValidateEndpoint(int port, int requestTimeoutSeconds)
@@ -150,7 +230,7 @@ namespace AMD.Schola.Training
             return fallback;
         }
 
-        void Listen(TrainingSession session, int port, int requestTimeoutSeconds)
+        void Listen(TrainingBatchSession session, int port, int requestTimeoutSeconds)
         {
             m_Session = session;
             m_TimeoutMilliseconds = requestTimeoutSeconds * 1000;

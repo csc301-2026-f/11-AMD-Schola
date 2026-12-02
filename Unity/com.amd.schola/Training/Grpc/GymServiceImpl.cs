@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Advanced Micro Devices, Inc. All Rights Reserved.
 
 using System;
-using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Grpc.Core;
@@ -15,7 +14,6 @@ namespace AMD.Schola.Training
     sealed class GymServiceImpl : global::Schola.GymService.GymServiceBase
     {
         readonly GrpcTrainingServer m_Server;
-        HashSet<string> m_AgentIds;
 
         public GymServiceImpl(GrpcTrainingServer server)
         {
@@ -27,7 +25,6 @@ namespace AMD.Schola.Training
             ServerCallContext context
         )
         {
-            m_AgentIds = null;
             return m_Server.RunOnMainThread(
                 context,
                 () =>
@@ -58,13 +55,7 @@ namespace AMD.Schola.Training
                         new TrainingRequest { command = "definition" }
                     );
                     EnsureOk(response);
-                    m_AgentIds = new HashSet<string>(
-                        (response.agents ?? Array.Empty<TrainingAgentDefinition>()).Select(a =>
-                            a.id
-                        ),
-                        StringComparer.Ordinal
-                    );
-                    return ProtoTrainingMapper.ToTrainingDefinition(response.agents);
+                    return ProtoTrainingMapper.ToTrainingDefinition(response);
                 }
             );
         }
@@ -108,72 +99,87 @@ namespace AMD.Schola.Training
 
         global::Schola.State HandleReset(global::Schola.Reset reset)
         {
+            var count = m_Server.RegisteredEnvironments.Count;
             foreach (var envId in reset.Environments.Keys)
-            {
-                if (envId != 0)
+                if (envId < 0 || envId >= count)
                     throw new RpcException(
-                        new Status(StatusCode.InvalidArgument, "Unity exposes environment 0 only")
+                        new Status(
+                            StatusCode.InvalidArgument,
+                            "Unknown Unity environment id: " + envId
+                        )
                     );
-            }
-            reset.Environments.TryGetValue(0, out var settings);
-            var request = new TrainingRequest { command = "reset" };
-            if (settings != null)
+            // An omitted settings entry means default seed/options, not a partial reset.
+            var entries = new TrainingEnvironmentRequest[count];
+            for (var i = 0; i < count; i++)
             {
-                request.hasSeed = settings.HasSeed;
-                request.seed = settings.Seed;
-                request.options = settings
-                    .Options.Select(pair => new TrainingEntry
-                    {
-                        key = pair.Key,
-                        value = pair.Value,
-                    })
-                    .ToArray();
+                reset.Environments.TryGetValue(i, out var settings);
+                entries[i] = new TrainingEnvironmentRequest
+                {
+                    id = i,
+                    hasSeed = settings?.HasSeed ?? false,
+                    seed = settings?.Seed ?? 0,
+                    options = settings
+                        ?.Options.Select(pair => new TrainingEntry
+                        {
+                            key = pair.Key,
+                            value = pair.Value,
+                        })
+                        .ToArray(),
+                };
             }
-            var response = m_Server.Session.Handle(request);
+            var response = m_Server.Session.Handle(Request("reset", entries));
+            EnsureOk(response);
             return ProtoTrainingMapper.ToInitialStateResponse(response);
         }
 
         global::Schola.State HandleStep(global::Schola.Step step)
         {
-            if (step.Environments.Count != 1)
-                throw new RpcException(
-                    new Status(StatusCode.InvalidArgument, "Unity exposes environment 0 only")
-                );
-            if (m_AgentIds == null)
-            {
-                var definition = m_Server.Session.Handle(
-                    new TrainingRequest { command = "definition" }
-                );
-                EnsureOk(definition);
-                m_AgentIds = new HashSet<string>(
-                    (definition.agents ?? Array.Empty<TrainingAgentDefinition>()).Select(a => a.id),
-                    StringComparer.Ordinal
-                );
-            }
-            var updates = step.Environments[0].Updates;
-            var unknown = updates
-                .Keys.Where(id => !m_AgentIds.Contains(id))
-                .OrderBy(x => x)
-                .ToList();
-            if (unknown.Count > 0)
+            if (step.Environments.Count != m_Server.RegisteredEnvironments.Count)
                 throw new RpcException(
                     new Status(
                         StatusCode.InvalidArgument,
-                        "Unknown Unity agent id: " + string.Join(", ", unknown)
+                        "Supply one step entry per registered environment."
                     )
                 );
-            var actions = updates
-                .OrderBy(pair => pair.Key, StringComparer.Ordinal)
-                .Select(pair => new TrainingAgentAction
-                {
-                    id = pair.Key,
-                    action = ProtoTrainingMapper.FromProtoPoint(pair.Value),
-                })
+            // Decode every environment before executing any step. An empty action map is
+            // valid for NEXT_STEP reset; the session validates actions for active episodes.
+            var entries = step
+                .Environments.Select(
+                    (environment, index) =>
+                        new TrainingEnvironmentRequest
+                        {
+                            id = index,
+                            actions = environment
+                                .Updates.OrderBy(pair => pair.Key, StringComparer.Ordinal)
+                                .Select(pair => new TrainingAgentAction
+                                {
+                                    id = pair.Key,
+                                    action = ProtoTrainingMapper.FromProtoPoint(pair.Value),
+                                })
+                                .ToArray(),
+                        }
+                )
                 .ToArray();
-            var response = m_Server.Session.Handle(
-                new TrainingRequest { command = "step", actions = actions }
-            );
+            var response = m_Server.Session.Handle(Request("step", entries));
+            EnsureOk(response);
             return ProtoTrainingMapper.ToTrainingState(response);
+        }
+
+        static TrainingRequest Request(string command, TrainingEnvironmentRequest[] entries)
+        {
+            if (entries.Length == 1)
+            {
+                var entry = entries[0];
+                return new TrainingRequest
+                {
+                    command = command,
+                    hasSeed = entry.hasSeed,
+                    seed = entry.seed,
+                    options = entry.options,
+                    actions = entry.actions,
+                };
+            }
+            return new TrainingRequest { command = command, environments = entries };
         }
 
         static void EnsureOk(TrainingResponse response)

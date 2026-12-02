@@ -8,7 +8,7 @@ Simplified view of US1–US5 on `main`: Runtime agents and environments, the Pyt
 
 ## 1. Layered architecture
 
-**Takeaway:** Runtime owns Observe/Act and episodes. Training reaches Runtime through Unity's in-process gRPC `GymService` and `TrainingSession`. Inference reuses the same agent loop without rewards, reset, or Python.
+**Takeaway:** Runtime owns Observe/Act and episodes. Training reaches Runtime through Unity's in-process gRPC `GymService`, `TrainingBatchSession` and per-environment `TrainingSession`s. Inference reuses the same agent loop without rewards, reset, or Python.
 
 ```mermaid
 classDiagram
@@ -18,7 +18,7 @@ classDiagram
   class VecEnv {
     <<Python SB3>>
     one slot per agent
-    env index 0
+    ordered env indices
   }
   class GrpcProtocol {
     <<Python>>
@@ -37,6 +37,9 @@ classDiagram
     StartGymConnector
     RequestTrainingDefinition
     UpdateState
+  }
+  class TrainingBatchSession {
+    +Handle(TrainingRequest) TrainingResponse
   }
   class TrainingSession {
     +Handle(TrainingRequest) TrainingResponse
@@ -141,7 +144,8 @@ classDiagram
 
   GrpcTrainingServer *-- GymServiceImpl
   GymServiceImpl ..> GrpcTrainingServer : RunOnMainThread
-  GymServiceImpl --> TrainingSession
+  GymServiceImpl --> TrainingBatchSession
+  TrainingBatchSession "1" *-- "1..*" TrainingSession : registration order
   GrpcTrainingServer ..> TrainingScriptSettings : Run Script On Play
   TrainingScriptSettings ..> LaunchableScript
   TrainingSession ..> TrainingWire
@@ -250,7 +254,7 @@ sequenceDiagram
 
   Py->>Impl: UpdateState(step)
   Impl->>Srv: RunOnMainThread (queued)
-  Srv->>Ses: Handle(step) in Update
+  Srv->>Ses: via TrainingBatchSession in Update (one session per env)
   Ses->>Env: Step(actions for live agents)
   Env->>Ag: Act then Observe
   Env-->>Ses: AgentState map for those agents
@@ -259,7 +263,7 @@ sequenceDiagram
   Impl-->>Py: State (training_state)
 ```
 
-`TrainingSession` may autoreset when every agent is done. Environments do not auto-reset inside `Step`.
+`TrainingBatchSession` validates the whole batch before stepping and gathers responses in registration order. Each `TrainingSession` may autoreset when every agent in its environment is done. Environments do not auto-reset inside `Step`.
 
 ---
 
@@ -267,10 +271,10 @@ sequenceDiagram
 
 Short comparison for partner discussions (no full Unreal UML here):
 
-1. **Environments** — Unity has one `IScholaEnvironment` keyed by agent id, like Unreal's type-erased `IScholaEnvironment`. Unreal needs separate single- and multi-agent interfaces for Blueprints, but Unity does not, so one `ScholaEnvironment` serves both and a lone agent with no id is called `"SingleAgent"`. The finished-agent rule that Unreal keeps in `TScholaEnvironment::Step` lives in `TrainingSession`.
+1. **Environments** — Unity has one `IScholaEnvironment` contract keyed by agent id, like Unreal's type-erased `IScholaEnvironment`. Unreal needs separate single- and multi-agent interfaces for Blueprints, but Unity does not, so one `ScholaEnvironment` serves both and a lone agent with no id is called `"SingleAgent"`. The finished-agent rule that Unreal keeps in `TScholaEnvironment::Step` lives in `TrainingSession`.
 2. **Agent surface** — Unreal `IAgent` includes `Define` / status; Unity `IAgent` is Observe/Act only (`Define` is concrete on `ScholaAgent`).
 3. **Reward / done** — Unreal fills reward and flags inside env `Step`; Unity splits them into optional `IReward` / `IEpisodeStatus` (no Runtime framework class; samples implement them).
-4. **Connector** — Both engines host `GymService` in-process: Unreal through `URPCGymConnector`, Unity through `GrpcTrainingServer`. Same RPCs, default port 8000, `-ScholaPort=` override and Python client.
+4. **Connector** — Both engines host `GymService` in-process: Unreal through `URPCGymConnector`, Unity through `GrpcTrainingServer`. Same RPCs, default port 8000, `-ScholaPort=` override and Python client. Both serve multiple environments on one connection; Unity uses the ordered Environments list for ids.
 5. **Run Script On Play** — Same idea on both sides (`URPCGymConnector` ↔ `GrpcTrainingServer` + `LaunchableScript`): launch the trainer on Play, stop when the session ends.
 
 ---

@@ -11,7 +11,8 @@ namespace AMD.Schola.Tests.Training
     /// <summary>
     /// Batch-mode host for Test/unity/test_unity_live.py. Uses real US1/2/3 runtime
     /// components and Editor updates to pump the same transport used in Play Mode.
-    /// Set <c>SCHOLA_TEST_UNITY_AGENTS=2</c> for a two-agent multi-agent environment.
+    /// Set <c>SCHOLA_TEST_UNITY_AGENTS=2</c> for two agents per environment and
+    /// <c>SCHOLA_TEST_UNITY_ENVS=2</c> for two environments on the same gRPC connection.
     /// </summary>
     public static class TrainingIntegrationHost
     {
@@ -77,10 +78,24 @@ namespace AMD.Schola.Tests.Training
                 System.Environment.GetEnvironmentVariable("SCHOLA_TEST_UNITY_PORT") ?? "8000"
             );
             var server = root.AddComponent<GrpcTrainingServer>();
-            if (agentCount > 1)
-                StartMultiAgent(root, server, agentCount, port);
-            else
-                StartSingleAgent(root, server, port);
+            var count = Math.Max(
+                1,
+                int.Parse(
+                    System.Environment.GetEnvironmentVariable("SCHOLA_TEST_UNITY_ENVS") ?? "1"
+                )
+            );
+            var environments = new IScholaEnvironment[count];
+            for (var i = 0; i < count; i++)
+            {
+                var environmentRoot = new GameObject($"Environment {i}");
+                environmentRoot.transform.SetParent(root.transform);
+                environmentRoot.transform.localPosition = new Vector3(0, 0, i * agentCount);
+                environments[i] =
+                    agentCount > 1
+                        ? CreateMultiAgent(environmentRoot, agentCount)
+                        : CreateSingleAgent(environmentRoot);
+            }
+            server.StartServer(environments, port);
             s_Server = server;
             EditorApplication.update += server.PumpRequests;
             // The test process owns and terminates this dedicated batch Editor.
@@ -95,10 +110,11 @@ namespace AMD.Schola.Tests.Training
             return Math.Max(1, int.Parse(raw));
         }
 
-        static void StartSingleAgent(GameObject root, GrpcTrainingServer server, int port)
+        static ScholaEnvironment CreateSingleAgent(GameObject root)
         {
             var agentObject = new GameObject("Agent");
             agentObject.transform.SetParent(root.transform);
+            agentObject.transform.localPosition = Vector3.zero;
             var agent = BindTranslateAgent(agentObject);
             var episode = root.AddComponent<Episode>();
             episode.Agent = agentObject.transform;
@@ -106,15 +122,10 @@ namespace AMD.Schola.Tests.Training
             // A lone agent's hooks may sit on the environment's GameObject.
             var environment = root.AddComponent<ScholaEnvironment>();
             environment.SetAgent(agent);
-            server.StartServer(environment, port);
+            return environment;
         }
 
-        static void StartMultiAgent(
-            GameObject root,
-            GrpcTrainingServer server,
-            int agentCount,
-            int port
-        )
+        static ScholaEnvironment CreateMultiAgent(GameObject root, int agentCount)
         {
             var agents = new List<KeyValuePair<string, ScholaAgent>>();
             var team = new Episode[agentCount];
@@ -122,7 +133,7 @@ namespace AMD.Schola.Tests.Training
             {
                 var agentObject = new GameObject($"Agent {i}");
                 agentObject.transform.SetParent(root.transform);
-                agentObject.transform.position = new Vector3(0, 0, i);
+                agentObject.transform.localPosition = new Vector3(0, 0, i);
                 var agent = BindTranslateAgent(agentObject);
                 var episode = agentObject.AddComponent<Episode>();
                 episode.Agent = agentObject.transform;
@@ -133,7 +144,7 @@ namespace AMD.Schola.Tests.Training
                 episode.Team = team;
             var environment = root.AddComponent<ScholaEnvironment>();
             environment.SetAgents(agents);
-            server.StartServer(environment, port);
+            return environment;
         }
 
         static ScholaAgent BindTranslateAgent(GameObject agentObject)

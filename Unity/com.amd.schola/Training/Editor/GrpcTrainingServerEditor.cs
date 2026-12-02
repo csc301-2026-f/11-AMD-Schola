@@ -17,7 +17,15 @@ namespace AMD.Schola.Training.Editor
         {
             serializedObject.Update();
 
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("m_Environment"));
+            using (new EditorGUI.DisabledScope(((GrpcTrainingServer)target).IsRunning))
+            {
+                EditorGUILayout.PropertyField(serializedObject.FindProperty("m_Environments"));
+                EditorGUILayout.PropertyField(serializedObject.FindProperty("m_Environment"));
+            }
+            EditorGUILayout.HelpBox(
+                "Environment ids follow the Environments list order. With an empty list, Environment or the local component serves as environment 0.",
+                MessageType.Info
+            );
             EditorGUILayout.PropertyField(serializedObject.FindProperty("m_Port"));
             EditorGUILayout.PropertyField(serializedObject.FindProperty("m_RequestTimeoutSeconds"));
             EditorGUILayout.HelpBox(

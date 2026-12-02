@@ -7,6 +7,123 @@ namespace AMD.Schola.Tests.Training
 {
     public sealed class ProtoTrainingMapperTests
     {
+        static TrainingAgentState AgentState(float value, bool terminated = false) =>
+            new TrainingAgentState
+            {
+                id = "agent",
+                observations = new[]
+                {
+                    new TrainingNode
+                    {
+                        kind = "box",
+                        values = new[] { value },
+                        shape = new[] { 1 },
+                    },
+                },
+                reward = value,
+                terminated = terminated,
+            };
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void SingleEnvironment_NullAndEmptyArraysMapToEnvironmentZero(bool empty)
+        {
+            var response = new TrainingResponse
+            {
+                environments = empty ? System.Array.Empty<TrainingEnvironmentResponse>() : null,
+                agents = new[]
+                {
+                    new TrainingAgentDefinition
+                    {
+                        id = "agent",
+                        observationSpace = new[]
+                        {
+                            new TrainingNode { kind = "discrete", high = 2 },
+                        },
+                        actionSpace = new[]
+                        {
+                            new TrainingNode { kind = "discrete", high = 2 },
+                        },
+                    },
+                },
+                states = new[] { AgentState(2, true) },
+                hasInitial = true,
+                initialStates = new[] { AgentState(0) },
+            };
+            Assert.That(
+                ProtoTrainingMapper
+                    .ToTrainingDefinition(response)
+                    .EnvironmentDefinitions[0]
+                    .AgentDefinitions.ContainsKey("agent"),
+                Is.True
+            );
+            var state = ProtoTrainingMapper.ToTrainingState(response);
+            Assert.That(state.TrainingState.EnvironmentStates, Has.Count.EqualTo(1));
+            Assert.That(
+                state.TrainingState.EnvironmentStates[0].AgentStates["agent"].Terminated,
+                Is.True
+            );
+            Assert.That(
+                state
+                    .InitialState
+                    .EnvironmentStates[0]
+                    .AgentStates["agent"]
+                    .Observations
+                    .BoxPoint
+                    .Values[0],
+                Is.Zero
+            );
+            Assert.That(
+                ProtoTrainingMapper
+                    .ToInitialStateResponse(response)
+                    .InitialState.EnvironmentStates[0]
+                    .AgentStates["agent"]
+                    .Observations.BoxPoint.Values[0],
+                Is.EqualTo(2)
+            );
+        }
+
+        [TestCase(0)]
+        [TestCase(1)]
+        public void Batch_MapsInitialStatesOnlyForTheEnvironmentThatReset(int resetId)
+        {
+            var entries = new TrainingEnvironmentResponse[2];
+            for (var i = 0; i < 2; i++)
+                entries[i] = new TrainingEnvironmentResponse
+                {
+                    id = i,
+                    states = new[] { AgentState(i + 1, i == resetId) },
+                    hasInitial = i == resetId,
+                    initialStates = new[] { AgentState(0) },
+                };
+            var response = new TrainingResponse { environments = entries };
+            var state = ProtoTrainingMapper.ToTrainingState(response);
+            Assert.That(state.TrainingState.EnvironmentStates, Has.Count.EqualTo(2));
+            Assert.That(state.InitialState.EnvironmentStates, Has.Count.EqualTo(1));
+            Assert.That(state.InitialState.EnvironmentStates.ContainsKey(resetId), Is.True);
+            Assert.That(
+                state.TrainingState.EnvironmentStates[1].AgentStates["agent"].Reward,
+                Is.EqualTo(2)
+            );
+            Assert.That(
+                ProtoTrainingMapper.ToInitialStateResponse(response).InitialState.EnvironmentStates,
+                Has.Count.EqualTo(2)
+            );
+        }
+
+        [Test]
+        public void Batch_RejectsOutOfOrderEnvironmentResponses()
+        {
+            Assert.Throws<System.ArgumentException>(() =>
+                ProtoTrainingMapper.ToTrainingState(
+                    new TrainingResponse
+                    {
+                        environments = new[] { new TrainingEnvironmentResponse { id = 1 } },
+                    }
+                )
+            );
+        }
+
         [Test]
         public void BoxPoint_RoundTripsThroughProto()
         {

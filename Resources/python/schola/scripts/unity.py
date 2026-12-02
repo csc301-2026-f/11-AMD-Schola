@@ -12,26 +12,13 @@ _SHARED_POLICY_RULES = (
     "schola unity train gives every agent its own slot of one shared PPO policy, "
     "so every agent needs the same observation and action spaces and all agents "
     "must finish an episode on the same step. For agents that differ or finish at "
-    "different times, run schola unity bridge and train with RLlib."
+    "different times, train with RLlib against Unity's GymService port."
 )
 
 
 @app.command
-def bridge(unity_port: int = 8001, port: int = 8000, timeout: float = 30):
-    """Expose Unity to existing Schola trainers; stop with Ctrl+C."""
-    from schola.unity.bridge import UnityBridgeServer
-
-    with UnityBridgeServer(unity_port, port, timeout) as adapter:
-        print(f"Schola Unity adapter listening on 127.0.0.1:{adapter.port}", flush=True)
-        try:
-            adapter.server.wait_for_termination()
-        except KeyboardInterrupt:
-            pass
-
-
-@app.command
 def train(
-    unity_port: int = 8001,
+    port: int = 8000,
     timesteps: int = 10000,
     checkpoint: Path = Path("ckpt/unity_ppo"),
     seed: int = 0,
@@ -41,8 +28,13 @@ def train(
 ):
     """Train PPO using Schola's existing SB3 environment and save a checkpoint.
 
-    Start Unity Play Mode with a TrainingServer first. Continuous action spaces
-    must have finite bounds (set TranslateActuator.MaxDisplacement above zero).
+    Start Unity Play Mode with a GrpcTrainingServer first. This command connects
+    to Unity's GymService on 127.0.0.1:--port with credential_mode=insecure, the
+    same way trainers connect to Unreal. --timeout bounds how long to wait for
+    Unity to answer StartGymConnector.
+
+    Continuous action spaces must have finite bounds (set
+    TranslateActuator.MaxDisplacement above zero).
 
     A multi-agent Unity environment trains one shared policy: each agent is one
     slot of the vectorized environment, so every agent needs the same observation
@@ -64,11 +56,10 @@ def train(
     from schola.core.simulators.external_simulator import ExternalSimulator
     from schola.sb3.env import VecEnv
     from schola.sb3.utils import VecMergeDictActionWrapper
-    from schola.unity.bridge import UnityBridgeServer
 
-    with UnityBridgeServer(unity_port, port=0, timeout=timeout) as adapter:
+    def _run(protocol: GrpcProtocol):
         try:
-            env = VecEnv(ExternalSimulator(), GrpcProtocol("127.0.0.1", adapter.port))
+            env = VecEnv(ExternalSimulator(), protocol)
         except AssertionError as error:
             # Only space-mismatch asserts map to the shared-policy guidance.
             if "Space Mismatch" not in str(error):
@@ -112,13 +103,21 @@ def train(
             if export_onnx or onnx_path is not None:
                 from schola.sb3.export import save_model_as_onnx
 
-                if onnx_path is None:
-                    onnx_path = checkpoint.with_suffix(".onnx")
-                onnx_path.parent.mkdir(parents=True, exist_ok=True)
-                save_model_as_onnx(model, str(onnx_path), action_space=action_space)
-                print(f"Exported ONNX policy to {onnx_path}", flush=True)
+                target = onnx_path if onnx_path is not None else checkpoint.with_suffix(".onnx")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                save_model_as_onnx(model, str(target), action_space=action_space)
+                print(f"Exported ONNX policy to {target}", flush=True)
         finally:
             env.close()
+
+    _run(
+        GrpcProtocol(
+            "127.0.0.1",
+            port,
+            environment_start_timeout=timeout,
+            credential_mode="insecure",
+        )
+    )
 
 
 if __name__ == "__main__":

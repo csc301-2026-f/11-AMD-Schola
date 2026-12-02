@@ -2,6 +2,7 @@
 
 """Optional integration tests against TrainingIntegrationHost in a real Unity Editor.
 
+The host serves Schola's GymService over gRPC, the same contract Unreal serves.
 Start the batch host described in Documentation~/training.md, then set
 SCHOLA_TEST_UNITY_PORT. Without that explicit opt-in these tests are skipped.
 Set SCHOLA_TEST_UNITY_AGENTS=2 on the host for the multi-agent live cases.
@@ -17,29 +18,27 @@ from schola.core.protocols.protobuf.grpc_protocol import GrpcProtocol
 from schola.core.simulators.external_simulator import ExternalSimulator
 from schola.sb3.env import VecEnv
 from schola.sb3.utils import VecMergeDictActionWrapper
-from schola.unity.bridge import UnityBridgeServer
 
 pytestmark = pytest.mark.skipif(
-    not os.environ.get("SCHOLA_TEST_UNITY_PORT"), reason="Real Unity host not requested"
+    not os.environ.get("SCHOLA_TEST_UNITY_PORT")
+    or os.environ.get("SCHOLA_TEST_UNITY_ENVS", "1") != "1",
+    reason="Single-environment Unity host not requested",
 )
 
 _MULTI_AGENT_HOST = os.environ.get("SCHOLA_TEST_UNITY_AGENTS") == "2"
-_VECTOR_HOST = int(os.environ.get("SCHOLA_TEST_UNITY_ENVS", "1")) > 1
 
 
-@pytest.fixture
-def adapter():
-    with UnityBridgeServer(int(os.environ["SCHOLA_TEST_UNITY_PORT"]), port=0) as server:
-        yield server
-
-
-@pytest.mark.skipif(
-    _MULTI_AGENT_HOST or _VECTOR_HOST, reason="Single-agent Unity host required"
-)
-def test_real_unity_discovery_actions_terminal_observation_and_reset(adapter):
-    env = VecMergeDictActionWrapper(
-        VecEnv(ExternalSimulator(), GrpcProtocol("127.0.0.1", adapter.port))
+def _protocol():
+    return GrpcProtocol(
+        "127.0.0.1",
+        int(os.environ["SCHOLA_TEST_UNITY_PORT"]),
+        credential_mode="insecure",
     )
+
+
+@pytest.mark.skipif(_MULTI_AGENT_HOST, reason="Single-agent Unity host required")
+def test_real_unity_discovery_actions_terminal_observation_and_reset():
+    env = VecMergeDictActionWrapper(VecEnv(ExternalSimulator(), _protocol()))
     try:
         obs = env.reset()
         np.testing.assert_array_equal(obs["position"], [[0, 0, 0]])
@@ -62,12 +61,10 @@ def test_real_unity_discovery_actions_terminal_observation_and_reset(adapter):
         env.close()
 
 
-@pytest.mark.skipif(
-    _MULTI_AGENT_HOST or _VECTOR_HOST, reason="Single-agent Unity host required"
-)
+@pytest.mark.skipif(_MULTI_AGENT_HOST, reason="Single-agent Unity host required")
 @pytest.mark.parametrize("mode", [AutoResetType.NEXT_STEP, AutoResetType.DISABLED])
-def test_real_unity_other_reset_modes(adapter, mode):
-    protocol = GrpcProtocol("127.0.0.1", adapter.port)
+def test_real_unity_other_reset_modes(mode):
+    protocol = _protocol()
     protocol.start()
     try:
         protocol.send_startup_msg(mode)
@@ -96,15 +93,11 @@ def test_real_unity_other_reset_modes(adapter, mode):
         protocol.close()
 
 
-@pytest.mark.skipif(
-    _MULTI_AGENT_HOST or _VECTOR_HOST, reason="Single-agent Unity host required"
-)
-def test_real_unity_ppo_training_saves_reloadable_checkpoint(adapter, tmp_path):
+@pytest.mark.skipif(_MULTI_AGENT_HOST, reason="Single-agent Unity host required")
+def test_real_unity_ppo_training_saves_reloadable_checkpoint(tmp_path):
     from stable_baselines3 import PPO
 
-    env = VecMergeDictActionWrapper(
-        VecEnv(ExternalSimulator(), GrpcProtocol("127.0.0.1", adapter.port))
-    )
+    env = VecMergeDictActionWrapper(VecEnv(ExternalSimulator(), _protocol()))
     try:
         model = PPO(
             "MultiInputPolicy",
@@ -127,47 +120,39 @@ def test_real_unity_ppo_training_saves_reloadable_checkpoint(adapter, tmp_path):
         env.close()
 
 
-@pytest.mark.skipif(
-    not _MULTI_AGENT_HOST or _VECTOR_HOST, reason="Two-agent Unity host not requested"
-)
-def test_real_unity_multi_agent_shared_policy_slots(adapter):
-    env = VecMergeDictActionWrapper(
-        VecEnv(ExternalSimulator(), GrpcProtocol("127.0.0.1", adapter.port))
-    )
+@pytest.mark.skipif(not _MULTI_AGENT_HOST, reason="Two-agent Unity host not requested")
+def test_real_unity_multi_agent_shared_policy_slots():
+    env = VecMergeDictActionWrapper(VecEnv(ExternalSimulator(), _protocol()))
     try:
         assert env.num_envs == 2
         obs = env.reset()
-        # Protobuf map iteration does not define an agent order. Follow the
-        # same (environment, agent) slot mapping that SB3 received.
-        expected = np.array(
-            [[0, 0, int(agent.rsplit("_", 1)[1])] for _, agent in env.id_manager.id_list],
-            dtype=np.float32,
+        initial = np.array(
+            [
+                [0, 0, int(agent.rsplit("_", 1)[1])]
+                for _, agent in env.id_manager.id_list
+            ]
         )
-        np.testing.assert_array_equal(obs["position"], expected)
+        np.testing.assert_array_equal(obs["position"], initial)
         actions = np.array([[0.1, 0, 0], [0.1, 0, 0]], dtype=np.float32)
         obs, reward, done, info = env.step(actions)
-        expected[:, 0] = 0.1
-        np.testing.assert_allclose(obs["position"], expected)
+        np.testing.assert_allclose(obs["position"], initial + [0.1, 0, 0])
         assert not done.any()
         obs, reward, done, info = env.step(actions)
         assert done.all()
-        expected[:, 0] = 0
-        np.testing.assert_array_equal(obs["position"], expected)
+        np.testing.assert_array_equal(obs["position"], initial)
     finally:
         env.close()
 
 
-@pytest.mark.skipif(
-    not _MULTI_AGENT_HOST or _VECTOR_HOST, reason="Two-agent Unity host not requested"
-)
+@pytest.mark.skipif(not _MULTI_AGENT_HOST, reason="Two-agent Unity host not requested")
 @pytest.mark.parametrize("mode", [AutoResetType.NEXT_STEP, AutoResetType.DISABLED])
-def test_real_unity_multi_agent_other_reset_modes(adapter, mode):
-    protocol = GrpcProtocol("127.0.0.1", adapter.port)
+def test_real_unity_multi_agent_other_reset_modes(mode):
+    protocol = _protocol()
     protocol.start()
     try:
         protocol.send_startup_msg(mode)
         ids, _, _, spaces = protocol.get_definition()
-        assert len(ids) == 1 and set(ids[0]) == {"agent_0", "agent_1"}
+        assert set(ids[0]) == {"agent_0", "agent_1"}
         protocol.send_reset_msg()
         action = {
             0: {

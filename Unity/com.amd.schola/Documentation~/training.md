@@ -4,6 +4,31 @@ US4 connects Unity observations, actions, rewards and episode lifecycle to the
 existing Schola Python environment adapters. Users configure their environment
 and reward logic; the package supplies the communication layer.
 
+Unity talks to trainers the same way Unreal does. The **gRPC Training Server**
+(`GrpcTrainingServer`) hosts Schola's `GymService` inside the Editor, and Python
+connects to it with the same `GrpcProtocol` client it uses for Unreal. There is
+no Python adapter or second wire format in between.
+
+```mermaid
+sequenceDiagram
+  participant Py as GrpcProtocol
+  participant Srv as GrpcTrainingServer
+  participant Main as UnityMainThread
+  Py->>Srv: StartGymConnector
+  Py->>Srv: RequestTrainingDefinition
+  Py->>Srv: UpdateState_reset_or_step
+  Srv->>Main: enqueue_one_request
+  Main-->>Py: State
+```
+
+| | Unreal | Unity |
+| --- | --- | --- |
+| Hosts `GymService` | `URPCGymConnector` | `GrpcTrainingServer` |
+| Default port | **8000** | **8000** |
+| Port override | `-ScholaPort=` | `-ScholaPort=` |
+| Python client | `GrpcProtocol(..., credential_mode="insecure")` | Same |
+| Environment work | Game thread (`Tick`) | Main thread (`Update`) |
+
 ## Quick start
 
 Use Unity **6000.3.24f1** and Python **3.10–3.12**. Install `com.amd.schola`
@@ -22,19 +47,24 @@ another window has focus. In the installed Python environment, run:
 schola unity train --timesteps 10000 --checkpoint ckpt/unity_ppo --export-onnx
 ```
 
-This starts the packaged adapter automatically, trains PPO using Schola's existing
-`VecEnv` and `VecMergeDictActionWrapper`, and saves `ckpt/unity_ppo.zip`. The
-trainer rounds the requested number of timesteps up to complete 128-step rollouts.
-Ctrl+C interrupts training; a checkpoint is saved on normal completion. There is
-no Unity-native gRPC library to install. A checkpoint is an SB3 model, not a Unity
-inference asset; model export and loading belong to US5.
+This connects to Unity's `GymService` on `127.0.0.1:8000`, trains PPO using
+Schola's existing `VecEnv` and `VecMergeDictActionWrapper`, and saves
+`ckpt/unity_ppo.zip`. The trainer rounds the requested number of timesteps up to
+complete 128-step rollouts. Ctrl+C interrupts training; a checkpoint is saved on
+normal completion. A checkpoint is an SB3 model, not a Unity inference asset;
+model export and loading belong to US5.
+
+The gRPC runtime (Grpc.Core 2.46.6) ships Editor plugins for Windows x64, Linux
+x64 and macOS x64. On Apple Silicon, run the Editor under Rosetta, or use
+a Linux or Windows host, until an osx-arm64 `grpc_csharp_ext` binary is
+available. Player builds do not include a training server yet.
 
 ## Run training on Play
 
-Like Unreal's **Run Script On Play** on the gRPC Gym Connector, the **Training
-Server** can launch the trainer itself, so no terminal is needed.
+Like Unreal's **Run Script On Play** on the gRPC Gym Connector, the **gRPC
+Training Server** can launch the trainer itself, so no terminal is needed.
 
-1. Select the object with the **Training Server** and tick **Run Script On Play**.
+1. Select the object with the **gRPC Training Server** and tick **Run Script On Play**.
 2. Under **Python Env Settings**, choose the Python that has Schola installed:
    **System PATH Python Env**, **Conda Env** (enter the env name), or **Custom
    Python Path** (for example `C:/path/to/repo/.venv/Scripts/python.exe`).
@@ -47,28 +77,30 @@ Server** can launch the trainer itself, so no terminal is needed.
 
 Choose **Custom Training Script** to run your own Python file, or set **Script Type**
 to **Other** to launch any executable. Their **Args** are passed as `--Name Value`
-and **Flags** as `--Flag`. Every script also receives `--unity-port` and
-`--timeout`. Pass `-ScholaDisableScript` on the command line to skip the launch
-without changing the setting.
+and **Flags** as `--Flag`. Every script also receives `--port` (the bound
+`GymService` port) and `--timeout`. Pass `-ScholaDisableScript` on the command
+line to skip the launch without changing the setting.
 
 ## Connect an existing scene
 
 1. Configure each `ScholaAgent` with sensors and actuators (US1/US2).
-2. Assign the agent to a `ScholaEnvironment` (US3), or assign several agents to a
-   `ScholaMultiAgentEnvironment`. Provide `IReward` and `IEpisodeStatus` on each
-   agent (or under that agent). Without them rewards remain zero and that agent
-   never finishes.
-3. Add **Schola > Training Server** to the environment GameObject, or assign its
-   Environment / Multi Agent Environment field explicitly. Default Port is
-   **8001**.
+2. Add a `ScholaEnvironment` (US3) and put the agent under its GameObject, or
+   assign the agent in its **Agents** list. Provide `IReward` and
+   `IEpisodeStatus` on the agent (or under that agent). With a single agent they
+   may sit anywhere under the environment, including its own GameObject. Without
+   them rewards remain zero and that agent never finishes, and Unity logs a
+   warning at startup. One component may implement both, and it is reset once
+   per episode.
+3. Add **Schola > gRPC Training Server** to the environment GameObject, or assign
+   its **Environment** field explicitly. Default Port is **8000**.
 4. For PPO with `TranslateActuator`, set **Max Displacement** above zero, e.g.
    **0.1**. This publishes and enforces per-axis finite bounds. Zero retains the
    existing unbounded action behavior, which the PPO convenience command rejects.
 5. Disable any deterministic sample controller or inference stepper that also
    controls these agents. Enable Run In Background and enter Play Mode.
-6. Run `schola unity train --unity-port 8001`, optionally setting `--seed`,
-   `--timesteps`, `--checkpoint`, `--timeout` (seconds per Unity exchange),
-   `--export-onnx` and `--onnx-path`.
+6. Run `schola unity train --port 8000`. Optionally set `--seed`, `--timesteps`,
+   `--checkpoint`, `--timeout` (seconds to wait for Unity to accept the
+   connection), `--export-onnx` and `--onnx-path`.
 
 Scene changes happen only on Unity's main thread. Each network step calls the
 environment's synchronous `Step` exactly once, applying live agents' actions
@@ -79,15 +111,9 @@ that advances physics before reward and observation collection.
 
 ## Use the existing Python training tools
 
-To manage the trainer separately, keep Unity in Play Mode and run:
-
-```powershell
-schola unity bridge --unity-port 8001 --port 8000
-```
-
-The adapter exposes the existing `GymService` protobuf contract at
-`127.0.0.1:8000`, using gRPC local credentials. Connect existing Schola wrappers
-with an `ExternalSimulator` (Unity is already running):
+Keep Unity in Play Mode and connect any existing Schola wrapper to the gRPC
+Training Server, exactly as you would to a running Unreal instance, using an
+`ExternalSimulator` (Unity is already running):
 
 ```python
 from schola.core.protocols.protobuf.grpc_protocol import GrpcProtocol
@@ -96,7 +122,8 @@ from schola.sb3.env import VecEnv
 from schola.sb3.utils import VecMergeDictActionWrapper
 
 env = VecMergeDictActionWrapper(VecEnv(
-    ExternalSimulator(), GrpcProtocol("127.0.0.1", port=8000)
+    ExternalSimulator(),
+    GrpcProtocol("127.0.0.1", port=8000, credential_mode="insecure"),
 ))
 try:
     observations = env.reset()
@@ -105,54 +132,50 @@ finally:
     env.close()
 ```
 
-The adapter uses the shared `.proto` messages without modifying generated Python
-bindings. Internally it converts messages to versioned, length-prefixed UTF-8
-JSON consumed by Unity's `JsonUtility`. Flat trees preserve dictionary keys,
-shapes, optional bounds, FLOAT32 Box values and MultiBinary bools without
-recursive serialization. This adapter is part of Schola; environment authors do
-not implement it.
+Unity serves the shared `.proto` messages from `Proto/` using C# bindings
+generated into `Training/Generated/`. `GymServiceImpl` maps each RPC onto
+`TrainingBatchSession`, which routes each registered environment to its own
+`TrainingSession` on the main thread.
 
 ## Scope and lifecycle
 
-- One endpoint serves an ordered list of environments with IDs **0**, **1**, and
-  so on. Assign their components to the Training Server's **Environments** list
-  and clear the individual Environment / Multi Agent Environment fields. Existing
-  single-environment assignments continue to use ID **0**. Each environment may
-  declare one or many agents. A single-agent `ScholaEnvironment` is presented under the id
-  **SingleAgent**. A `ScholaMultiAgentEnvironment` uses the ids you assign.
-  The server collects all environments' results in one exchange on Unity's main
-  thread. Each environment tracks its own episode and automatic resets.
+- One or more environments per endpoint. Assign **Environments** on the gRPC
+  Training Server in a fixed order: the first is ID **0**, then **1**, and so on.
+  Each entry is a separate `ScholaEnvironment` with its own agent hierarchy and
+  episode state. Stop training before changing this list. An empty list keeps
+  existing scenes working: the **Environment** field, or the component on the
+  server's GameObject, serves as environment **0**.
+  Each environment may declare one or many agents. A lone agent with no id is
+  **SingleAgent**; with several agents, a blank id uses the GameObject name.
+  Agent ids need only be unique inside their own environment. Provide one step
+  entry per registered environment. A reset resets every registered environment;
+  omitted per-environment settings use defaults. Unknown reset ids are rejected.
+  The server validates every environment's actions before any environment steps.
+  These environments advance sequentially on the main thread, not in parallel.
 - Supported values/spaces: **Dict**, **Box** with FLOAT32, **Discrete**, and
-  **MultiBinary** (boolean vector; wire kind `multi_binary` with `shape` /
-  `boolValues`). Unsupported types, mismatched action keys/shapes/lengths,
-  NaN/infinity, and actions outside declared bounds fail explicitly before the
-  environment is stepped.
+  **MultiBinary**. Unsupported types, mismatched action keys/shapes/lengths,
+  NaN/infinity, and actions outside declared bounds fail the RPC with a gRPC
+  error status before the environment is stepped.
 - Startup initializes sensors/actuators and snapshots reset poses once. A reset
-  is required before the first step and after an operation fails. Disconnecting
-  and reconnecting preserves the original snapshot while requiring a fresh reset.
-- Every environment's actions and reset settings are validated before applying
-  the batch. If an environment hook fails after another environment has already
-  advanced, the server discards the partial results and blocks further steps
-  until all environments are explicitly reset. A failed startup must first be
-  retried successfully before resetting.
+  is required before the first step and after an operation fails. A new
+  `StartGymConnector` (for example after the trainer reconnects) preserves the
+  original snapshot while requiring a fresh reset.
 - The environment is complete only when **every** agent has reported terminated
-  or truncated. Until then a finished agent may be omitted from the action map
-  and keeps its terminal state. If an action is sent for that agent, it is
-  stepped again. Matches Unreal's gym connector.
+  or truncated. Until then a finished agent may be omitted from the action map.
+  `TrainingSession` then leaves it unstepped and reports its terminal state
+  again. If an action is sent for that agent, it is stepped again. Matches
+  Unreal's gym connector.
 - **SAME_STEP** (SB3 default): when every agent is done, return final states and
   separate reset observations for every agent in the same response.
   **NEXT_STEP**: the next step ignores its actions and returns the reset state
-  for every agent with zero reward and cleared flags. Each environment resets
-  independently; finishing one environment does not reset the others.
-- **DISABLED**, with multiple environments: completed environments keep returning
-  their terminal observations, reward, flags and info while the other environments
-  continue. Actions for a completed environment are ignored, matching Unreal's
-  connector. An explicit reset starts new episodes in all environments. The
-  existing single-environment connection reports an error if stepped after
-  completion until explicitly reset.
-- Reset seeds/options are forwarded to `Seed`/`SetOptions`. The current
-  `ScholaEnvironment` and `ScholaMultiAgentEnvironment` implement those as
-  no-ops; randomized seeded resets require environment support. The Python seed
+  for every agent with zero reward and cleared flags. Each environment completes
+  and auto-resets independently. **DISABLED**: a completed environment in a batch
+  stays frozen and repeats its final state while other environments continue;
+  an explicit reset starts all environments again. The single-environment path
+  retains its existing behavior of rejecting further steps until explicit reset.
+- Reset seeds/options are forwarded to `Seed`/`SetOptions` (options only when
+  the request has some). The current
+  `ScholaEnvironment` implements those as no-ops; randomized seeded resets require environment support. The Python seed
   still configures PPO.
   SB3 exposes one slot per agent, but resets belong to environments. The sync
   and async SB3 adapters use each environment's first agent-slot seed for that
@@ -164,24 +187,42 @@ not implement it.
   before replacing any pending settings. `None` means no options, including in
   a list entry. Values retain their Python types until the protocol serializes
   them; integer `1` and string `"1"` are different shared reset options.
-- Both listeners bind to loopback. One trainer owns an endpoint at a time. Pause,
-  disconnection, an oversized frame or an exchange timeout produces an error;
-  reconnect/start/reset to resume. Stopping Play Mode closes the listener and
-  releases queued work. No background thread reads or mutates Unity scene state.
-- The maximum frame size is 4 MiB. Match the component's Request Timeout Seconds
-  to the Python `--timeout` if changing it. Optimizer time between requests has
-  no idle timeout. Wire format version **2** keys every definition, action and
-  state by agent id; keep the Python package and Unity package on the same
-  release.
+- The server binds to loopback with insecure credentials, like Unreal. One
+  trainer owns an endpoint at a time. If Unity does not process a request within
+  the component's **Request Timeout Seconds**, the RPC fails with
+  `DEADLINE_EXCEEDED`; start/reset to resume. Stopping Play Mode shuts the server
+  down and releases queued work. No gRPC thread reads or mutates Unity scene
+  state.
+
+## Multiple environments on one connection
+
+1. Create a separate GameObject with a `ScholaEnvironment` for each episode.
+   Put each environment's agents and hooks under its own root. Separate the
+   roots spatially so their scenes do not overlap.
+2. Add one **Schola > gRPC Training Server** and populate its **Environments**
+   list in the desired order. This list takes priority over **Environment**.
+3. Enter Play Mode and run the usual `schola unity train --port 8000` command.
+   For SB3, all agents across the connection must share compatible spaces, and
+   agents within each environment must finish together. Different environments
+   can finish on different steps. Two environments with two agents each produce
+   four SB3 slots. This batches training environments; policy inference batching
+   is a separate feature.
+
+Code can start custom `IScholaEnvironment` implementations with
+`server.StartServer(environments, port)`; the server snapshots their order and
+rejects null or duplicate entries. Existing single-environment overloads remain.
 
 ## Multi-agent training
 
-1. Add a `ScholaMultiAgentEnvironment` and register each `ScholaAgent` under a
-   stable string id. Put `IReward` and `IEpisodeStatus` on each agent (or under
-   that agent, but not under a nested agent). An agent with no episode status
-   never finishes, so the environment never ends.
-2. Add **Schola > Training Server** to the same GameObject, or assign its
-   **Multi Agent Environment** field. Do not also assign the single-agent
+1. Add a `ScholaEnvironment` and put each `ScholaAgent` under its GameObject,
+   or list them in its **Agents** field with a stable string id each. An agent
+   with no id uses its GameObject name, and the one that was called
+   **SingleAgent** is renamed when a second agent is added, so set explicit ids.
+   Put `IReward` and `IEpisodeStatus` on
+   each agent (or under that agent, but not under a nested agent). Hooks on the
+   environment's own GameObject are ignored once there are several agents. An
+   agent with no episode status never finishes, so the environment never ends.
+2. Add **Schola > gRPC Training Server** to the same GameObject, or assign its
    **Environment** field.
 3. For `schola unity train` (SB3), every agent must share the same observation
    and action spaces, and every agent must finish an episode on the same step.
@@ -189,52 +230,20 @@ not implement it.
    one 128-step rollout collects 128 steps per agent. Use
    **Tools > Schola > Create Multi-Agent Training Demo Scene** for a ready
    example.
-4. When agents differ or finish at different times, run `schola unity bridge`
-   and train with RLlib's `RayEnv`, which keeps true multi-agent dicts and stops
-   sending actions for finished agents.
-
-## Vectorized training with independent environments
-
-Use one Training Server to train the same policy across several independent
-environments in one Unity process:
-
-1. Create two separate environment roots, each with its own `ScholaEnvironment`,
-   agent, sensors, actuators, reward and episode-status components. A convenient
-   starting point is a copy of the Training Demo environment. Keep each
-   environment's references pointed at its own objects.
-2. Keep one enabled **Training Server**. Clear its individual **Environment** and
-   **Multi Agent Environment** assignments. Add both environment components to
-   its **Environments** list, in the desired ID order. Duplicate entries and
-   missing references are rejected.
-3. Give both agents identical observation and action spaces, including bounds
-   and dictionary keys. For example, use `TranslateActuator.MaxDisplacement = 0.1`
-   in both environments. Keep other controllers disabled and enable Run In
-   Background.
-4. Enter Play Mode and run the same trainer command; no extra Python process or
-   port is needed for the second environment:
-
-   ```powershell
-   schola unity train --unity-port 8001 --timesteps 512 --checkpoint ckpt/vectorized_ppo
-   ```
-
-SB3 discovers two slots automatically. With one agent per environment, its
-128-step rollout collects 256 agent transitions, so 512 timesteps runs two
-rollouts. The environments can finish on different steps and reset independently.
-If an environment contains multiple agents, those agents must finish together for
-the shared-policy SB3 path; this restriction does not synchronize separate
-environments.
-
-Batching collects several environments in one request. Environment steps still
-run sequentially on Unity's main thread; this does not add parallel physics
-simulation. More elaborate environment tasks and convergence measurements remain
-the environment author's responsibility.
+4. When agents differ or finish at different times, train with RLlib's `RayEnv`
+   connected to Unity's port with
+   `GrpcProtocol("127.0.0.1", 8000, credential_mode="insecure")`. RLlib keeps
+   true multi-agent dicts and stops sending actions for finished agents.
 
 ## Verification
 
 Run Unity EditMode tests, including assembly `AMD.Schola.Tests.Training`, in Test
-Runner. Python adapter tests are in `Test/unity/test_bridge.py`; the optional live
-tests exercise the real Unity transport, Schola's existing gRPC client, episode
-boundaries, PPO updates and checkpoint reload.
+Runner. `GrpcTrainingServerTests` drives a real `GymService` client through
+start, definition, reset, step and close (skipped where the native gRPC library
+cannot load). Python wiring for `schola unity train` is covered by
+`Test/unity/test_train_grpc.py` and `Test/unity/test_train_export.py`. The
+optional live tests exercise the real Unity gRPC server with Schola's existing
+client, episode boundaries, PPO updates and checkpoint reload.
 
 For a batch integration host, create a dedicated Unity project that installs this
 package and lists `com.amd.schola` in the manifest's `testables`. Then run the
@@ -242,40 +251,26 @@ installed Editor with `-batchmode -nographics -projectPath <project>` and
 `-executeMethod AMD.Schola.Tests.Training.TrainingIntegrationHost.Run`. Set
 `SCHOLA_TEST_UNITY_PORT` to an unused port in both the Editor process and test
 terminal. Set `SCHOLA_TEST_UNITY_AGENTS=2` on the Editor process for the
-two-agent live tests (omit it for the single-agent suite). For two independent
-single-agent environments, instead set `SCHOLA_TEST_UNITY_ENVS=2` and
-`SCHOLA_TEST_UNITY_AGENTS=1` in both the Editor process and Python terminal. Set
-both counts to `2` for two independent environments with two agents each. Once the Editor log
-contains `SCHOLA_US4_READY:<port>`, run from the repository root:
+two-agent live tests (omit it for the single-agent suite). Set
+`SCHOLA_TEST_UNITY_ENVS=2` in both processes for the vectorized tests. Once the Editor log
+contains `SCHOLA_US4_READY:<port>`, run:
 
 ```powershell
 python -m pytest Test/unity --confcutdir=Test/unity -n 0
 ```
 
-To run only the two-environment cases against an already running host:
+Repeat with a freshly started host for each `(SCHOLA_TEST_UNITY_ENVS,
+SCHOLA_TEST_UNITY_AGENTS)` combination: `(1,1)`, `(1,2)`, `(2,1)`, `(2,2)`.
+Use matching variables in the Editor and Python terminal. `test_unity_live.py`
+covers one environment; `test_vectorized_unity_live.py` covers two. Both connect
+directly through `GrpcProtocol(..., credential_mode="insecure")`.
+EditMode regressions also cover null/empty environment arrays, a real
+`JsonUtility` round trip, per-environment seeds/options, all reset modes, and
+rejection of an invalid second action before either environment moves.
 
-```powershell
-$env:SCHOLA_TEST_UNITY_PORT = "8001"
-$env:SCHOLA_TEST_UNITY_ENVS = "2"
-$env:SCHOLA_TEST_UNITY_AGENTS = "1"
-python -m pytest Test/unity/test_vectorized_unity_live.py --confcutdir=Test/unity -n 0
-```
-
-These cases cover staggered termination/truncation, all three reset modes,
-invalid-action recovery, SB3 terminal observations and a short PPO optimizer run
-with checkpoint save/reload. Restart the host with both counts set to `1` and run
-`test_unity_live.py` for the original single-environment checks. A two-agent host
-uses `SCHOLA_TEST_UNITY_AGENTS=2` and `SCHOLA_TEST_UNITY_ENVS=1`; set both values in
-the matching Python terminal as well. Tests for other host configurations skip.
-The two-environment, two-agent host runs the combined four-slot test instead:
-independent team endings, repeated agent IDs scoped to each environment, seeded
-PPO updates and checkpoint reload. `TrainingMultiAgentBatchTests` additionally
-exercises the real `ScholaMultiAgentEnvironment` components in EditMode, including
-partial agent completion, all reset modes, and rejection before any agent moves.
-
-The integration host uses real agent, sensor, actuator, environment and training
-server components. It pumps requests through Editor updates rather than Play
-Mode and stays alive until its dedicated process is terminated. Without the
+The integration host uses real agent, sensor, actuator, environment and gRPC
+training server components. It pumps requests through Editor updates rather than
+Play Mode and stays alive until its dedicated process is terminated. Without the
 port environment variable the live tests skip. This verifies the connection and a
 short optimizer run; it does not measure task convergence or player/IL2CPP support.
 

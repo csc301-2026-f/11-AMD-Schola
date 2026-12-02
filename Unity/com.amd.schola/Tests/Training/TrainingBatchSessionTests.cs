@@ -9,7 +9,7 @@ namespace AMD.Schola.Tests.Training
 {
     public sealed class TrainingBatchSessionTests
     {
-        sealed class Environment : IEnvironment
+        sealed class Environment : IScholaEnvironment
         {
             public int Steps;
             public int Resets;
@@ -29,15 +29,18 @@ namespace AMD.Schola.Tests.Training
                 FailStep,
                 BadReward;
 
-            public InteractionDefinition Initialize()
+            public IReadOnlyDictionary<string, InteractionDefinition> Initialize()
             {
                 Initializes++;
                 if (FailInitialize)
                     throw new InvalidOperationException("Initialize failed");
-                return new InteractionDefinition(
-                    new BoxSpace { Dimensions = { new BoxSpaceDimension() } },
-                    new BoxSpace { Dimensions = { new BoxSpaceDimension(-1, 1) } }
-                );
+                return new Dictionary<string, InteractionDefinition>
+                {
+                    ["SingleAgent"] = new InteractionDefinition(
+                        new BoxSpace { Dimensions = { new BoxSpaceDimension() } },
+                        new BoxSpace { Dimensions = { new BoxSpaceDimension(-1, 1) } }
+                    ),
+                };
             }
 
             public void Seed(int seed)
@@ -56,32 +59,40 @@ namespace AMD.Schola.Tests.Training
                     throw new InvalidOperationException("Options failed");
             }
 
-            public InitialAgentState Reset()
+            public IReadOnlyDictionary<string, InitialAgentState> Reset()
             {
                 Resets++;
                 Position = 0;
                 if (FailReset)
                     throw new InvalidOperationException("Reset failed");
-                return new InitialAgentState
+                return new Dictionary<string, InitialAgentState>
                 {
-                    Observations = new BoxPoint { Values = { 0 } },
-                    Info = { ["episode"] = Resets.ToString() },
+                    ["SingleAgent"] = new InitialAgentState
+                    {
+                        Observations = new BoxPoint { Values = { 0 } },
+                        Info = { ["episode"] = Resets.ToString() },
+                    },
                 };
             }
 
-            public AgentState Step(Point action)
+            public IReadOnlyDictionary<string, AgentState> Step(
+                IReadOnlyDictionary<string, Point> actions
+            )
             {
                 Steps++;
-                Position += ((BoxPoint)action).Values[0];
+                Position += ((BoxPoint)actions["SingleAgent"]).Values[0];
                 if (FailStep)
                     throw new InvalidOperationException("Step failed");
-                return new AgentState
+                return new Dictionary<string, AgentState>
                 {
-                    Observations = new BoxPoint { Values = { Position } },
-                    Reward = BadReward ? float.NaN : Position,
-                    Terminated = Position >= Goal && (!TruncateAtGoal || BothFlags),
-                    Truncated = Position >= Goal && (TruncateAtGoal || BothFlags),
-                    Info = { ["step"] = Steps.ToString() },
+                    ["SingleAgent"] = new AgentState
+                    {
+                        Observations = new BoxPoint { Values = { Position } },
+                        Reward = BadReward ? float.NaN : Position,
+                        Terminated = Position >= Goal && (!TruncateAtGoal || BothFlags),
+                        Truncated = Position >= Goal && (TruncateAtGoal || BothFlags),
+                        Info = { ["step"] = Steps.ToString() },
+                    },
                 };
             }
         }
@@ -123,19 +134,115 @@ namespace AMD.Schola.Tests.Training
                 },
             };
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void SingleEnvironment_NullAndEmptyArraysUseTheFlatRequest(bool empty)
+        {
+            var environment = new Environment { Goal = 1 };
+            var batch = new TrainingBatchSession(new[] { environment });
+            TrainingEnvironmentRequest[] entries = empty
+                ? Array.Empty<TrainingEnvironmentRequest>()
+                : null;
+            Assert.That(
+                batch
+                    .Handle(
+                        new TrainingRequest
+                        {
+                            command = "start",
+                            autoreset = 1,
+                            environments = entries,
+                        }
+                    )
+                    .ok,
+                Is.True
+            );
+            var definition = batch.Handle(
+                new TrainingRequest { command = "definition", environments = entries }
+            );
+            Assert.That(definition.ok, Is.True, definition.error);
+            Assert.That(definition.agents[0].id, Is.EqualTo("SingleAgent"));
+            Assert.That(
+                batch
+                    .Handle(
+                        new TrainingRequest
+                        {
+                            command = "reset",
+                            environments = entries,
+                            hasSeed = true,
+                            seed = 19,
+                        }
+                    )
+                    .ok,
+                Is.True
+            );
+            Assert.That(environment.SeedValue, Is.EqualTo(19));
+            var final = batch.Handle(
+                new TrainingRequest
+                {
+                    command = "step",
+                    environments = entries,
+                    actions = Entry(0, 1).actions,
+                }
+            );
+            Assert.That(final.ok, Is.True, final.error);
+            Assert.That(final.states[0].terminated, Is.True);
+            var next = batch.Handle(
+                new TrainingRequest
+                {
+                    command = "step",
+                    environments = entries,
+                    actions = Array.Empty<TrainingAgentAction>(),
+                }
+            );
+            Assert.That(next.ok, Is.True, next.error);
+            Assert.That(environment.Resets, Is.EqualTo(2));
+            Assert.That(environment.Steps, Is.EqualTo(1));
+            var missing = batch.Handle(
+                new TrainingRequest { command = "step", environments = entries }
+            );
+            Assert.That(missing.ok, Is.False);
+            Assert.That(environment.Steps, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void SingleEnvironment_JsonUtilityRoundTripAcceptsEmptyArrays()
+        {
+            var batch = new TrainingBatchSession(new[] { new Environment { Goal = 1 } });
+            foreach (var command in new[] { "start", "definition", "reset", "step" })
+            {
+                var request = new TrainingRequest
+                {
+                    command = command,
+                    actions = Entry(0, .25f).actions,
+                };
+                var json = UnityEngine.JsonUtility.ToJson(request);
+                var restored = UnityEngine.JsonUtility.FromJson<TrainingRequest>(json);
+                var result = batch.Handle(restored);
+                Assert.That(result.ok, Is.True, command + ": " + result.error);
+                var response = UnityEngine.JsonUtility.FromJson<TrainingResponse>(
+                    UnityEngine.JsonUtility.ToJson(result)
+                );
+                Assert.That(
+                    ProtoTrainingMapper.ToTrainingDefinition(response).EnvironmentDefinitions,
+                    Has.Count.EqualTo(1)
+                );
+                if (command == "reset")
+                    Assert.That(
+                        ProtoTrainingMapper
+                            .ToInitialStateResponse(response)
+                            .InitialState.EnvironmentStates.ContainsKey(0),
+                        Is.True
+                    );
+            }
+        }
+
         [TestCase(0)]
         [TestCase(1)]
         public void Batch_RoutesDefinitionsActionsAndIndependentResetResults(int mode)
         {
             var a = new Environment { Goal = 0.5f };
             var b = new Environment { Goal = 1f };
-            var batch = new TrainingBatchSession(
-                new IMultiAgentEnvironment[]
-                {
-                    new SingleAgentEnvironmentAdapter(a),
-                    new SingleAgentEnvironmentAdapter(b),
-                }
-            );
+            var batch = new TrainingBatchSession(new IScholaEnvironment[] { a, b });
             var start = batch.Handle(new TrainingRequest { command = "start", autoreset = mode });
             Assert.That(start.ok, Is.True, start.error);
             Assert.That(start.environmentCount, Is.EqualTo(2));
@@ -181,13 +288,7 @@ namespace AMD.Schola.Tests.Training
         {
             var a = new Environment { Goal = 0.25f };
             var b = new Environment { Goal = 0.75f, TruncateAtGoal = true };
-            var batch = new TrainingBatchSession(
-                new IMultiAgentEnvironment[]
-                {
-                    new SingleAgentEnvironmentAdapter(a),
-                    new SingleAgentEnvironmentAdapter(b),
-                }
-            );
+            var batch = new TrainingBatchSession(new IScholaEnvironment[] { a, b });
             Assert.That(
                 batch.Handle(new TrainingRequest { command = "start", autoreset = 2 }).ok,
                 Is.True
@@ -275,11 +376,7 @@ namespace AMD.Schola.Tests.Training
                 new Environment { Goal = 0.75f, TruncateAtGoal = true },
             };
             var batch = new TrainingBatchSession(
-                new IMultiAgentEnvironment[]
-                {
-                    new SingleAgentEnvironmentAdapter(environments[0]),
-                    new SingleAgentEnvironmentAdapter(environments[1]),
-                }
+                new IScholaEnvironment[] { environments[0], environments[1] }
             );
             Assert.That(
                 batch.Handle(new TrainingRequest { command = "start", autoreset = mode }).ok,
@@ -359,13 +456,7 @@ namespace AMD.Schola.Tests.Training
         {
             var a = new Environment { Goal = 10 };
             var b = new Environment { Goal = 10, FailInitialize = true };
-            var batch = new TrainingBatchSession(
-                new IMultiAgentEnvironment[]
-                {
-                    new SingleAgentEnvironmentAdapter(a),
-                    new SingleAgentEnvironmentAdapter(b),
-                }
-            );
+            var batch = new TrainingBatchSession(new IScholaEnvironment[] { a, b });
             Assert.That(batch.Handle(new TrainingRequest { command = "start" }).ok, Is.False);
             b.FailInitialize = false;
             Assert.That(batch.Handle(Reset()).ok, Is.False);
@@ -384,13 +475,7 @@ namespace AMD.Schola.Tests.Training
         {
             var a = new Environment();
             var b = new Environment();
-            var batch = new TrainingBatchSession(
-                new IMultiAgentEnvironment[]
-                {
-                    new SingleAgentEnvironmentAdapter(a),
-                    new SingleAgentEnvironmentAdapter(b),
-                }
-            );
+            var batch = new TrainingBatchSession(new IScholaEnvironment[] { a, b });
             Assert.That(
                 batch.Handle(new TrainingRequest { command = "start", autoreset = mode }).ok,
                 Is.False
@@ -418,13 +503,7 @@ namespace AMD.Schola.Tests.Training
         {
             var a = new Environment { Goal = 10 };
             var b = new Environment { Goal = 10 };
-            var batch = new TrainingBatchSession(
-                new IMultiAgentEnvironment[]
-                {
-                    new SingleAgentEnvironmentAdapter(a),
-                    new SingleAgentEnvironmentAdapter(b),
-                }
-            );
+            var batch = new TrainingBatchSession(new IScholaEnvironment[] { a, b });
             batch.Handle(new TrainingRequest { command = "start" });
             batch.Handle(Reset());
             var request = new TrainingRequest
@@ -503,13 +582,7 @@ namespace AMD.Schola.Tests.Training
         {
             var a = new Environment();
             var b = new Environment();
-            var batch = new TrainingBatchSession(
-                new IMultiAgentEnvironment[]
-                {
-                    new SingleAgentEnvironmentAdapter(a),
-                    new SingleAgentEnvironmentAdapter(b),
-                }
-            );
+            var batch = new TrainingBatchSession(new IScholaEnvironment[] { a, b });
             batch.Handle(new TrainingRequest { command = "start" });
             var request = Reset();
             var option = new TrainingEntry { key = "key", value = "value" };
@@ -534,13 +607,7 @@ namespace AMD.Schola.Tests.Training
         {
             var a = new Environment { Goal = 10 };
             var b = new Environment { Goal = failure.EndsWith("step_reset") ? 0.25f : 10 };
-            var batch = new TrainingBatchSession(
-                new IMultiAgentEnvironment[]
-                {
-                    new SingleAgentEnvironmentAdapter(a),
-                    new SingleAgentEnvironmentAdapter(b),
-                }
-            );
+            var batch = new TrainingBatchSession(new IScholaEnvironment[] { a, b });
             batch.Handle(
                 new TrainingRequest
                 {
@@ -584,13 +651,7 @@ namespace AMD.Schola.Tests.Training
         {
             var a = new Environment { Goal = 10 };
             var b = new Environment { Goal = 10 };
-            var batch = new TrainingBatchSession(
-                new IMultiAgentEnvironment[]
-                {
-                    new SingleAgentEnvironmentAdapter(a),
-                    new SingleAgentEnvironmentAdapter(b),
-                }
-            );
+            var batch = new TrainingBatchSession(new IScholaEnvironment[] { a, b });
             batch.Handle(new TrainingRequest { command = "start" });
             batch.Handle(Reset());
             var invalid = batch.Handle(

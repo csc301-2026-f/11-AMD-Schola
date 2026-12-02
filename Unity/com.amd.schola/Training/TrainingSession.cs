@@ -12,31 +12,30 @@ namespace AMD.Schola.Training
     /// </summary>
     /// <remarks>
     /// The environment is complete only when every agent has reported terminated or
-    /// truncated, matching Unreal's gym connector. Until then a finished agent may be
-    /// omitted from the action list; an action for that agent steps it again.
+    /// truncated, matching Unreal's <c>TScholaEnvironment::Step</c> and gym connector. Until
+    /// then a finished agent may be omitted from the action list: it is not stepped and its
+    /// terminal state is reported again. An action for that agent steps it again.
     /// </remarks>
     public sealed class TrainingSession
     {
-        readonly IMultiAgentEnvironment m_Environment;
+        readonly IScholaEnvironment m_Environment;
         readonly List<string> m_AgentIds = new List<string>();
-        readonly HashSet<string> m_Finished = new HashSet<string>(StringComparer.Ordinal);
+
+        // Terminal state of every agent that finished in the current episode, by agent id.
+        readonly Dictionary<string, TrainingAgentState> m_Finished = new Dictionary<
+            string,
+            TrainingAgentState
+        >(StringComparer.Ordinal);
         IReadOnlyDictionary<string, InteractionDefinition> m_Definitions;
         TrainingAgentDefinition[] m_EncodedDefinitions;
         bool m_Started;
         bool m_NeedsReset = true;
         int m_AutoReset;
 
-        public TrainingSession(IMultiAgentEnvironment environment)
+        public TrainingSession(IScholaEnvironment environment)
         {
             m_Environment = environment ?? throw new ArgumentNullException(nameof(environment));
         }
-
-        /// <summary>
-        /// Trains a single-agent environment as a one-entry map keyed by
-        /// <see cref="ScholaEnvironment.DefaultAgentId"/>.
-        /// </summary>
-        public TrainingSession(IEnvironment environment)
-            : this(new SingleAgentEnvironmentAdapter(environment)) { }
 
         bool AllAgentsFinished => m_Finished.Count == m_AgentIds.Count;
 
@@ -62,10 +61,8 @@ namespace AMD.Schola.Training
         {
             try
             {
-                if (request == null || request.version != TrainingWire.Version)
-                    throw new ArgumentException(
-                        TrainingWire.VersionMismatch(request?.version ?? 0)
-                    );
+                if (request == null)
+                    throw new ArgumentNullException(nameof(request));
                 if (request.command == "close")
                 {
                     m_Started = false;
@@ -101,7 +98,8 @@ namespace AMD.Schola.Training
                         options.Add(option.key, option.value);
                     if (request.hasSeed)
                         m_Environment.Seed(request.seed);
-                    m_Environment.SetOptions(options);
+                    if (options.Count > 0)
+                        m_Environment.SetOptions(options);
                     return new TrainingResponse { states = Reset() };
                 }
                 if (request.command != "step")
@@ -120,7 +118,7 @@ namespace AMD.Schola.Training
                 var actions = DecodeActions(request.actions);
                 var response = new TrainingResponse
                 {
-                    states = EncodeStates(m_Environment.Step(actions)),
+                    states = EncodeStates(actions, m_Environment.Step(actions)),
                 };
                 if (AllAgentsFinished && m_AutoReset == 0)
                 {
@@ -186,21 +184,32 @@ namespace AMD.Schola.Training
             foreach (var id in m_AgentIds)
             {
                 // Finished agents may be omitted. An included action is validated above and
-                // steps that agent again (Unreal TScholaEnvironment::Step).
-                if (!m_Finished.Contains(id) && !actions.ContainsKey(id))
+                // steps that agent again.
+                if (!m_Finished.ContainsKey(id) && !actions.ContainsKey(id))
                     throw new ArgumentException($"Missing action for agent '{id}'.");
             }
             return actions;
         }
 
-        TrainingAgentState[] EncodeStates(IReadOnlyDictionary<string, AgentState> states)
+        TrainingAgentState[] EncodeStates(
+            IReadOnlyDictionary<string, Point> actions,
+            IReadOnlyDictionary<string, AgentState> states
+        )
         {
-            RequireEveryAgent(states?.Count);
-            m_Finished.Clear();
+            if (states?.Count != actions.Count)
+                throw new InvalidOperationException(
+                    $"Environment returned {states?.Count ?? 0} agent states; "
+                        + $"{actions.Count} agents were stepped."
+                );
             var encoded = new TrainingAgentState[m_AgentIds.Count];
             for (var i = 0; i < m_AgentIds.Count; i++)
             {
                 var id = m_AgentIds[i];
+                if (!actions.ContainsKey(id))
+                {
+                    encoded[i] = m_Finished[id];
+                    continue;
+                }
                 if (!states.TryGetValue(id, out var state) || state == null)
                     throw new InvalidOperationException(
                         $"Environment returned no state for agent '{id}'."
@@ -209,7 +218,9 @@ namespace AMD.Schola.Training
                     throw new InvalidOperationException($"Reward for agent '{id}' must be finite.");
                 encoded[i] = TrainingWire.EncodeState(id, state);
                 if (state.Terminated || state.Truncated)
-                    m_Finished.Add(id);
+                    m_Finished[id] = encoded[i];
+                else
+                    m_Finished.Remove(id);
             }
             return encoded;
         }
@@ -217,7 +228,11 @@ namespace AMD.Schola.Training
         TrainingAgentState[] Reset()
         {
             var initial = m_Environment.Reset();
-            RequireEveryAgent(initial?.Count);
+            if (initial?.Count != m_AgentIds.Count)
+                throw new InvalidOperationException(
+                    $"Environment returned {initial?.Count ?? 0} agent states; "
+                        + $"{m_AgentIds.Count} agents were declared."
+                );
             var encoded = new TrainingAgentState[m_AgentIds.Count];
             for (var i = 0; i < m_AgentIds.Count; i++)
             {
@@ -231,15 +246,6 @@ namespace AMD.Schola.Training
             m_NeedsReset = false;
             m_Finished.Clear();
             return encoded;
-        }
-
-        void RequireEveryAgent(int? returned)
-        {
-            if (returned != m_AgentIds.Count)
-                throw new InvalidOperationException(
-                    $"Environment returned {returned ?? 0} agent states; "
-                        + $"{m_AgentIds.Count} agents were declared."
-                );
         }
     }
 }

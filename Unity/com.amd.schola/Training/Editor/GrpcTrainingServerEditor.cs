@@ -1,0 +1,55 @@
+// Copyright (c) 2026 Advanced Micro Devices, Inc. All Rights Reserved.
+
+using UnityEditor;
+
+namespace AMD.Schola.Training.Editor
+{
+    /// <summary>
+    /// Inspector for <see cref="GrpcTrainingServer"/>. Greys out the script settings until Run
+    /// Script On Play is ticked and only shows the fields for the chosen script and Python
+    /// environment, the way Unreal's EditCondition and EditConditionHides do on the gRPC Gym
+    /// Connector.
+    /// </summary>
+    [CustomEditor(typeof(GrpcTrainingServer))]
+    public sealed class GrpcTrainingServerEditor : UnityEditor.Editor
+    {
+        public override void OnInspectorGUI()
+        {
+            serializedObject.Update();
+
+            using (new EditorGUI.DisabledScope(((GrpcTrainingServer)target).IsRunning))
+            {
+                EditorGUILayout.PropertyField(serializedObject.FindProperty("m_Environments"));
+                EditorGUILayout.PropertyField(serializedObject.FindProperty("m_Environment"));
+            }
+            EditorGUILayout.HelpBox(
+                "Environment ids follow the Environments list order. With an empty list, Environment or the local component serves as environment 0.",
+                MessageType.Info
+            );
+            EditorGUILayout.PropertyField(serializedObject.FindProperty("m_Port"));
+            EditorGUILayout.PropertyField(serializedObject.FindProperty("m_RequestTimeoutSeconds"));
+            EditorGUILayout.HelpBox(
+                "Editor-hosted GymService (default port 8000). Override with -ScholaPort=. "
+                    + "Train with: schola unity train --port <port>. "
+                    + "Apple Silicon Editors need Rosetta or an osx-arm64 grpc_csharp_ext binary.",
+                MessageType.Info
+            );
+
+            EditorGUILayout.Space();
+            EditorGUILayout.LabelField("Script Settings", EditorStyles.boldLabel);
+
+            var runScript = serializedObject.FindProperty("m_RunScriptOnPlay");
+            EditorGUILayout.PropertyField(runScript);
+
+            using (new EditorGUI.DisabledScope(!runScript.boolValue))
+            using (new EditorGUI.IndentLevelScope())
+            {
+                TrainingScriptSettingsDrawer.Draw(
+                    serializedObject.FindProperty("m_ScriptSettings")
+                );
+            }
+
+            serializedObject.ApplyModifiedProperties();
+        }
+    }
+}

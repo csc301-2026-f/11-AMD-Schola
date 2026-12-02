@@ -11,7 +11,6 @@ import pytest
 from schola.core.protocols.base_protocol import AutoResetType
 from schola.core.protocols.protobuf.grpc_protocol import GrpcProtocol
 from schola.core.simulators.external_simulator import ExternalSimulator
-from schola.unity.bridge import UnityBridgeServer
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("SCHOLA_TEST_UNITY_PORT")
@@ -25,18 +24,20 @@ single_agent_host = pytest.mark.skipif(
 )
 
 
-@pytest.fixture
-def adapter():
-    with UnityBridgeServer(int(os.environ["SCHOLA_TEST_UNITY_PORT"]), port=0) as server:
-        yield server
+def _protocol():
+    return GrpcProtocol(
+        "127.0.0.1",
+        int(os.environ["SCHOLA_TEST_UNITY_PORT"]),
+        credential_mode="insecure",
+    )
 
 
 @pytest.mark.parametrize(
     "mode", [AutoResetType.SAME_STEP, AutoResetType.NEXT_STEP, AutoResetType.DISABLED]
 )
 @single_agent_host
-def test_real_unity_independent_termination_truncation_and_resets(adapter, mode):
-    protocol = GrpcProtocol("127.0.0.1", adapter.port)
+def test_real_unity_independent_termination_truncation_and_resets(mode):
+    protocol = _protocol()
     protocol.start()
     try:
         protocol.send_startup_msg(mode)
@@ -97,8 +98,8 @@ def test_real_unity_independent_termination_truncation_and_resets(adapter, mode)
 
 
 @single_agent_host
-def test_real_unity_invalid_second_action_requires_reset_before_recovery(adapter):
-    protocol = GrpcProtocol("127.0.0.1", adapter.port)
+def test_real_unity_invalid_second_action_requires_reset_before_recovery():
+    protocol = _protocol()
     protocol.start()
     try:
         protocol.send_startup_msg()
@@ -127,16 +128,12 @@ def test_real_unity_invalid_second_action_requires_reset_before_recovery(adapter
 
 
 @single_agent_host
-def test_real_unity_sb3_keeps_reset_observations_and_terminal_observations_separate(
-    adapter,
-):
+def test_real_unity_sb3_keeps_reset_observations_and_terminal_observations_separate():
     pytest.importorskip("stable_baselines3")
     from schola.sb3.env import VecEnv
     from schola.sb3.utils import VecMergeDictActionWrapper
 
-    env = VecMergeDictActionWrapper(
-        VecEnv(ExternalSimulator(), GrpcProtocol("127.0.0.1", adapter.port))
-    )
+    env = VecMergeDictActionWrapper(VecEnv(ExternalSimulator(), _protocol()))
     try:
         assert env.num_envs == 2
         env.reset()
@@ -158,14 +155,12 @@ def test_real_unity_sb3_keeps_reset_observations_and_terminal_observations_separ
 
 
 @single_agent_host
-def test_real_unity_vectorized_ppo_saves_reloadable_checkpoint(adapter, tmp_path):
+def test_real_unity_vectorized_ppo_saves_reloadable_checkpoint(tmp_path):
     sb3 = pytest.importorskip("stable_baselines3")
     from schola.sb3.env import VecEnv
     from schola.sb3.utils import VecMergeDictActionWrapper
 
-    env = VecMergeDictActionWrapper(
-        VecEnv(ExternalSimulator(), GrpcProtocol("127.0.0.1", adapter.port))
-    )
+    env = VecMergeDictActionWrapper(VecEnv(ExternalSimulator(), _protocol()))
     try:
         assert env.num_envs == 2
         model = sb3.PPO(
@@ -197,14 +192,12 @@ def test_real_unity_vectorized_ppo_saves_reloadable_checkpoint(adapter, tmp_path
     os.environ.get("SCHOLA_TEST_UNITY_AGENTS") != "2",
     reason="Two agents per environment required",
 )
-def test_real_unity_two_teams_keep_four_slots_and_train_with_seed(adapter, tmp_path):
+def test_real_unity_two_teams_keep_four_slots_and_train_with_seed(tmp_path):
     sb3 = pytest.importorskip("stable_baselines3")
     from schola.sb3.env import VecEnv
     from schola.sb3.utils import VecMergeDictActionWrapper
 
-    env = VecMergeDictActionWrapper(
-        VecEnv(ExternalSimulator(), GrpcProtocol("127.0.0.1", adapter.port))
-    )
+    env = VecMergeDictActionWrapper(VecEnv(ExternalSimulator(), _protocol()))
     try:
         assert env.num_envs == 4
         observations = env.reset()

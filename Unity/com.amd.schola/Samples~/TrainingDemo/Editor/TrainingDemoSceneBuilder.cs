@@ -11,10 +11,7 @@ namespace AMD.Schola.Samples.TrainingDemo.Editor
     public static class TrainingDemoSceneBuilder
     {
         [MenuItem("Tools/Schola/Create Training Demo Scene")]
-        public static void CreateScene()
-        {
-            Create(false);
-        }
+        public static void CreateScene() => Create(false);
 
         [MenuItem("Tools/Schola/Create Inference Demo Scene")]
         public static void CreateInferenceScene() => Create(true);
@@ -97,7 +94,7 @@ namespace AMD.Schola.Samples.TrainingDemo.Editor
                     .Configure(agent.transform, target.transform, runner);
             }
             else
-                root.AddComponent<TrainingServer>();
+                root.AddComponent<GrpcTrainingServer>();
             var camera = new GameObject("Main Camera").AddComponent<Camera>();
             camera.tag = "MainCamera";
             camera.clearFlags = CameraClearFlags.SolidColor;
@@ -114,7 +111,7 @@ namespace AMD.Schola.Samples.TrainingDemo.Editor
 
         /// <summary>
         /// Two cubes, each reaching its own target, under one
-        /// <see cref="ScholaMultiAgentEnvironment"/>. Both agents have the same spaces and
+        /// <see cref="ScholaEnvironment"/>. Both agents have the same spaces and
         /// finish on the same step, so <c>schola unity train</c> trains them as one policy.
         /// </summary>
         [MenuItem("Tools/Schola/Create Multi-Agent Training Demo Scene")]
@@ -124,7 +121,7 @@ namespace AMD.Schola.Samples.TrainingDemo.Editor
                 return;
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             var root = new GameObject("Schola Multi-Agent Training Environment");
-            var environment = root.AddComponent<ScholaMultiAgentEnvironment>();
+            var environment = root.AddComponent<ScholaEnvironment>();
             var lanes = new[] { -1.5f, 1.5f };
             var agents = new List<KeyValuePair<string, ScholaAgent>>();
             var targets = new Transform[lanes.Length];
@@ -146,7 +143,7 @@ namespace AMD.Schola.Samples.TrainingDemo.Editor
                 team[i].Configure(agents[i].Value.transform, targets[i], team);
             environment.SetAgents(agents);
             // With no environment assigned, the server uses the one on its GameObject.
-            root.AddComponent<TrainingServer>();
+            root.AddComponent<GrpcTrainingServer>();
             AddCameraAndLight(new Vector3(0, 6, -8));
             Selection.activeGameObject = root;
             EditorSceneManager.MarkSceneDirty(root.scene);

@@ -11,13 +11,12 @@ namespace AMD.Schola.Tests.Training
     /// <summary>
     /// Batch-mode host for Test/unity/test_unity_live.py. Uses real US1/2/3 runtime
     /// components and Editor updates to pump the same transport used in Play Mode.
-    /// Set <c>SCHOLA_TEST_UNITY_AGENTS=2</c> for a two-agent multi-agent environment.
-    /// Set <c>SCHOLA_TEST_UNITY_ENVS=2</c> for two independent environments; combine
-    /// it with <c>SCHOLA_TEST_UNITY_AGENTS=2</c> for two agents in each environment.
+    /// Set <c>SCHOLA_TEST_UNITY_AGENTS=2</c> for two agents per environment and
+    /// <c>SCHOLA_TEST_UNITY_ENVS=2</c> for two environments on the same gRPC connection.
     /// </summary>
     public static class TrainingIntegrationHost
     {
-        static TrainingServer s_Server;
+        static GrpcTrainingServer s_Server;
 
         [InitializeOnLoadMethod]
         static void RestoreAfterReload()
@@ -75,21 +74,28 @@ namespace AMD.Schola.Tests.Training
                 UnityEngine.Object.DestroyImmediate(previous);
             var root = new GameObject("US4 integration environment");
             var agentCount = AgentCount();
-            var environmentCount = int.Parse(
-                System.Environment.GetEnvironmentVariable("SCHOLA_TEST_UNITY_ENVS") ?? "1"
-            );
-            if (environmentCount < 1)
-                throw new InvalidOperationException("Choose at least one test environment.");
             var port = int.Parse(
-                System.Environment.GetEnvironmentVariable("SCHOLA_TEST_UNITY_PORT") ?? "8001"
+                System.Environment.GetEnvironmentVariable("SCHOLA_TEST_UNITY_PORT") ?? "8000"
             );
-            var server = root.AddComponent<TrainingServer>();
-            if (environmentCount > 1)
-                StartVectorized(root, server, environmentCount, agentCount, port);
-            else if (agentCount > 1)
-                server.StartServer(CreateMultiAgent(root, agentCount), port);
-            else
-                server.StartServer(CreateSingleAgent(root), port);
+            var server = root.AddComponent<GrpcTrainingServer>();
+            var count = Math.Max(
+                1,
+                int.Parse(
+                    System.Environment.GetEnvironmentVariable("SCHOLA_TEST_UNITY_ENVS") ?? "1"
+                )
+            );
+            var environments = new IScholaEnvironment[count];
+            for (var i = 0; i < count; i++)
+            {
+                var environmentRoot = new GameObject($"Environment {i}");
+                environmentRoot.transform.SetParent(root.transform);
+                environmentRoot.transform.localPosition = new Vector3(0, 0, i * agentCount);
+                environments[i] =
+                    agentCount > 1
+                        ? CreateMultiAgent(environmentRoot, agentCount)
+                        : CreateSingleAgent(environmentRoot);
+            }
+            server.StartServer(environments, port);
             s_Server = server;
             EditorApplication.update += server.PumpRequests;
             // The test process owns and terminates this dedicated batch Editor.
@@ -104,29 +110,6 @@ namespace AMD.Schola.Tests.Training
             return Math.Max(1, int.Parse(raw));
         }
 
-        static void StartVectorized(
-            GameObject root,
-            TrainingServer server,
-            int count,
-            int agentCount,
-            int port
-        )
-        {
-            var environments = new IMultiAgentEnvironment[count];
-            for (var i = 0; i < count; i++)
-            {
-                var environmentRoot = new GameObject($"Environment {i}");
-                environmentRoot.transform.SetParent(root.transform);
-                environmentRoot.transform.localPosition = new Vector3(0, 0, i * agentCount);
-                environments[i] =
-                    agentCount > 1
-                        ? (IMultiAgentEnvironment)CreateMultiAgent(environmentRoot, agentCount)
-                        : new SingleAgentEnvironmentAdapter(CreateSingleAgent(environmentRoot));
-            }
-            server.RegisterEnvironments(environments);
-            server.StartRegisteredServer(port);
-        }
-
         static ScholaEnvironment CreateSingleAgent(GameObject root)
         {
             var agentObject = new GameObject("Agent");
@@ -136,14 +119,13 @@ namespace AMD.Schola.Tests.Training
             var episode = root.AddComponent<Episode>();
             episode.Agent = agentObject.transform;
             episode.Team = new[] { episode };
+            // A lone agent's hooks may sit on the environment's GameObject.
             var environment = root.AddComponent<ScholaEnvironment>();
             environment.SetAgent(agent);
-            environment.SetReward(episode);
-            environment.SetEpisodeStatus(episode);
             return environment;
         }
 
-        static ScholaMultiAgentEnvironment CreateMultiAgent(GameObject root, int agentCount)
+        static ScholaEnvironment CreateMultiAgent(GameObject root, int agentCount)
         {
             var agents = new List<KeyValuePair<string, ScholaAgent>>();
             var team = new Episode[agentCount];
@@ -160,7 +142,7 @@ namespace AMD.Schola.Tests.Training
             }
             foreach (var episode in team)
                 episode.Team = team;
-            var environment = root.AddComponent<ScholaMultiAgentEnvironment>();
+            var environment = root.AddComponent<ScholaEnvironment>();
             environment.SetAgents(agents);
             return environment;
         }

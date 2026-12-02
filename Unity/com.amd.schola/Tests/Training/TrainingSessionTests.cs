@@ -13,7 +13,8 @@ namespace AMD.Schola.Tests.Training
     {
         const string SingleAgent = ScholaEnvironment.DefaultAgentId;
 
-        sealed class Environment : IEnvironment
+        /// <summary>One agent, keyed by <see cref="ScholaEnvironment.DefaultAgentId"/>.</summary>
+        sealed class Environment : IScholaEnvironment
         {
             public int Initializes,
                 Steps,
@@ -24,13 +25,16 @@ namespace AMD.Schola.Tests.Training
             public int? LastSeed;
             public IReadOnlyDictionary<string, string> Options;
 
-            public InteractionDefinition Initialize()
+            public IReadOnlyDictionary<string, InteractionDefinition> Initialize()
             {
                 Initializes++;
-                return new InteractionDefinition(
-                    new BoxSpace { Dimensions = { new BoxSpaceDimension() } },
-                    new BoxSpace { Dimensions = { new BoxSpaceDimension(-1, 1) } }
-                );
+                return new Dictionary<string, InteractionDefinition>
+                {
+                    [SingleAgent] = new InteractionDefinition(
+                        new BoxSpace { Dimensions = { new BoxSpaceDimension() } },
+                        new BoxSpace { Dimensions = { new BoxSpaceDimension(-1, 1) } }
+                    ),
+                };
             }
 
             public void Seed(int seed) => LastSeed = seed;
@@ -38,37 +42,44 @@ namespace AMD.Schola.Tests.Training
             public void SetOptions(IReadOnlyDictionary<string, string> options) =>
                 Options = options;
 
-            public InitialAgentState Reset()
+            public IReadOnlyDictionary<string, InitialAgentState> Reset()
             {
                 Resets++;
                 Position = 0;
-                return new InitialAgentState
+                return new Dictionary<string, InitialAgentState>
                 {
-                    Observations = new BoxPoint { Values = { Position } },
+                    [SingleAgent] = new InitialAgentState
+                    {
+                        Observations = new BoxPoint { Values = { Position } },
+                    },
                 };
             }
 
-            public AgentState Step(Point action)
+            public IReadOnlyDictionary<string, AgentState> Step(
+                IReadOnlyDictionary<string, Point> actions
+            )
             {
                 Steps++;
-                Position += ((BoxPoint)action).Values[0];
-                return new AgentState
+                Position += ((BoxPoint)actions[SingleAgent]).Values[0];
+                return new Dictionary<string, AgentState>
                 {
-                    Observations = new BoxPoint { Values = { Position } },
-                    Reward = 2,
-                    Terminated = Terminate,
-                    Truncated = Truncate,
-                    Info = { ["step"] = Steps.ToString() },
+                    [SingleAgent] = new AgentState
+                    {
+                        Observations = new BoxPoint { Values = { Position } },
+                        Reward = 2,
+                        Terminated = Terminate,
+                        Truncated = Truncate,
+                        Info = { ["step"] = Steps.ToString() },
+                    },
                 };
             }
         }
 
         /// <summary>
-        /// Two agents with different action bounds. Follows the
-        /// <see cref="IMultiAgentEnvironment"/> finished-agent rule: omit the action to
-        /// keep the terminal state; send an action to step again.
+        /// Two agents with different action bounds. Like <see cref="ScholaEnvironment"/>, it
+        /// steps only the agents it is given actions for.
         /// </summary>
-        sealed class TeamEnvironment : IMultiAgentEnvironment
+        sealed class TeamEnvironment : IScholaEnvironment
         {
             public const string A = "agentA";
             public const string B = "agentB";
@@ -87,8 +98,6 @@ namespace AMD.Schola.Tests.Training
             public readonly HashSet<string> Truncate = new HashSet<string>();
             public string OmitFromStep;
             public IReadOnlyDictionary<string, Point> LastActions;
-            readonly Dictionary<string, AgentState> m_Finished =
-                new Dictionary<string, AgentState>();
 
             public IReadOnlyDictionary<string, InteractionDefinition> Initialize()
             {
@@ -113,7 +122,6 @@ namespace AMD.Schola.Tests.Training
             public IReadOnlyDictionary<string, InitialAgentState> Reset()
             {
                 Resets++;
-                m_Finished.Clear();
                 var initial = new Dictionary<string, InitialAgentState>();
                 foreach (var id in s_Ids)
                 {
@@ -133,26 +141,17 @@ namespace AMD.Schola.Tests.Training
                 Steps++;
                 LastActions = actions;
                 var states = new Dictionary<string, AgentState>();
-                foreach (var id in s_Ids)
+                foreach (var pair in actions)
                 {
-                    var hasAction = actions.TryGetValue(id, out var action) && action != null;
-                    if (m_Finished.TryGetValue(id, out var terminal) && !hasAction)
-                    {
-                        states[id] = terminal.Copy();
-                        continue;
-                    }
-                    m_Finished.Remove(id);
-                    Position[id] += ((BoxPoint)actions[id]).Values[0];
-                    var state = new AgentState
+                    var id = pair.Key;
+                    Position[id] += ((BoxPoint)pair.Value).Values[0];
+                    states[id] = new AgentState
                     {
                         Observations = new BoxPoint { Values = { Position[id] } },
                         Reward = Reward[id],
                         Terminated = Terminate.Contains(id),
                         Truncated = Truncate.Contains(id),
                     };
-                    states[id] = state;
-                    if (state.Terminated || state.Truncated)
-                        m_Finished[id] = state.Copy();
                 }
                 if (OmitFromStep != null)
                     states.Remove(OmitFromStep);
@@ -234,7 +233,19 @@ namespace AMD.Schola.Tests.Training
         }
 
         [Test]
-        public void SingleAgentEnvironment_IsDefinedUnderTheSingleAgentId()
+        public void ResetWithoutOptions_DoesNotSetOptions()
+        {
+            var env = new Environment();
+            var session = new TrainingSession(env);
+            session.Handle(Request("start"));
+
+            Assert.That(session.Handle(Request("reset")).ok, Is.True);
+
+            Assert.That(env.Options, Is.Null);
+        }
+
+        [Test]
+        public void OneAgentEnvironment_IsDefinedUnderItsId()
         {
             var session = new TrainingSession(new Environment());
             session.Handle(Request("start"));
@@ -315,17 +326,6 @@ namespace AMD.Schola.Tests.Training
             Assert.That(session.Handle(Step()).ok, Is.False);
             session.Handle(Request("reset"));
             Assert.That(env.Position, Is.Zero);
-        }
-
-        [Test]
-        public void UnsupportedVersion_IsRejectedNamingBothVersions()
-        {
-            var session = new TrainingSession(new Environment());
-            var response = session.Handle(new TrainingRequest { version = 1, command = "start" });
-            Assert.That(response.ok, Is.False);
-            Assert.That(response.version, Is.EqualTo(TrainingWire.Version));
-            Assert.That(response.error, Does.Contain("version 1"));
-            Assert.That(response.error, Does.Contain($"version {TrainingWire.Version}"));
         }
 
         [Test]
@@ -586,6 +586,91 @@ namespace AMD.Schola.Tests.Training
             Assert.That(response.states, Is.Null.Or.Empty);
         }
 
+        /// <summary>Reward and episode hook for one agent of a scene environment.</summary>
+        public sealed class ScriptedEpisode : MonoBehaviour, IReward, IEpisodeStatus
+        {
+            public bool Terminated;
+            public int Calls;
+
+            public void OnEpisodeReset() => Terminated = false;
+
+            public float ComputeReward()
+            {
+                Calls++;
+                return Calls;
+            }
+
+            public void GetStatus(out bool terminated, out bool truncated)
+            {
+                terminated = Terminated;
+                truncated = false;
+            }
+        }
+
+        static ScholaAgent SceneAgent(GameObject root, string name, out ScriptedEpisode episode)
+        {
+            var agentObject = new GameObject(name);
+            agentObject.transform.SetParent(root.transform);
+            var sensor = agentObject.AddComponent<PositionSensor>();
+            var actuator = agentObject.AddComponent<TranslateActuator>();
+            actuator.MaxDisplacement = 0.1f;
+            episode = agentObject.AddComponent<ScriptedEpisode>();
+            var agent = agentObject.AddComponent<ScholaAgent>();
+            agent.SetSensors(new[] { sensor });
+            agent.SetActuators(new[] { actuator });
+            return agent;
+        }
+
+        static TrainingAgentAction Move(string id) =>
+            new TrainingAgentAction
+            {
+                id = id,
+                action = TrainingWire.EncodePoint(
+                    new DictPoint
+                    {
+                        Points = { ["translate"] = new BoxPoint { Values = { 0.1f, 0, 0 } } },
+                    }
+                ),
+            };
+
+        [Test]
+        public void SceneEnvironment_FinishedAgentStaysStillUntilItGetsAnAction()
+        {
+            var root = new GameObject("TwoAgentEnvironment");
+            try
+            {
+                var a = SceneAgent(root, "agentA", out var episodeA);
+                SceneAgent(root, "agentB", out _);
+                var session = new TrainingSession(root.AddComponent<ScholaEnvironment>());
+                Assert.That(session.Handle(Request("start")).ok, Is.True);
+                Assert.That(session.Handle(Request("reset")).ok, Is.True);
+
+                episodeA.Terminated = true;
+                var first = session.Handle(TeamStep(Move("agentA"), Move("agentB")));
+                Assert.That(first.ok, Is.True, first.error);
+                Assert.That(State(first.states, "agentA").terminated, Is.True);
+                var finishedAt = a.transform.position;
+
+                var second = session.Handle(TeamStep(Move("agentB")));
+                Assert.That(second.ok, Is.True, second.error);
+                Assert.That(State(second.states, "agentA").terminated, Is.True);
+                Assert.That(State(second.states, "agentA").reward, Is.EqualTo(1));
+                Assert.That(a.transform.position, Is.EqualTo(finishedAt));
+                Assert.That(episodeA.Calls, Is.EqualTo(1));
+
+                episodeA.Terminated = false;
+                var revived = session.Handle(TeamStep(Move("agentA"), Move("agentB")));
+                Assert.That(revived.ok, Is.True, revived.error);
+                Assert.That(State(revived.states, "agentA").terminated, Is.False);
+                Assert.That(State(revived.states, "agentA").reward, Is.EqualTo(2));
+                Assert.That(a.transform.position.x, Is.GreaterThan(finishedAt.x));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
         [Test]
         public void Wire_RoundTripsNestedDictAndRejectsDuplicateOrMalformedNodes()
         {
@@ -650,7 +735,6 @@ namespace AMD.Schola.Tests.Training
                 JsonUtility.ToJson(session.Handle(TeamStep()))
             );
 
-            Assert.That(definition.version, Is.EqualTo(TrainingWire.Version));
             Assert.That(
                 definition.agents.Select(agent => agent.id),
                 Is.EquivalentTo(new[] { TeamEnvironment.A, TeamEnvironment.B })

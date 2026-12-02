@@ -379,7 +379,6 @@ MonoBehaviour:
   m_Name:
   m_EditorClassIdentifier: AMD.Schola.Samples.TrainingDemo::AMD.Schola.Samples.TrainingDemo.DangerZoneInference
   m_Environment: {fileID: 941626071}
-  m_Agent: {fileID: 784904785}
   m_Model: {fileID: 5022602860645237092, guid: 8cfde11f6c067744191968176541675b, type: 3}
   m_StepInterval: 0.05
 --- !u!114 &941626070
@@ -413,7 +412,9 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 422947cdbb414da0b391e33cd2160c82, type: 3}
   m_Name:
   m_EditorClassIdentifier: AMD.Schola.Runtime::AMD.Schola.ScholaEnvironment
-  m_Agent: {fileID: 784904785}
+  m_Agents:
+  - Id: 
+    Agent: {fileID: 784904785}
 --- !u!4 &941626072
 Transform:
   m_ObjectHideFlags: 0

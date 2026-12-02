@@ -42,7 +42,7 @@ namespace AMD.Schola.Samples.TrainingDemo.Tests
                 Vector3.Distance(agent.transform.position, target.position),
                 Is.LessThanOrEqualTo(0.2f)
             );
-            Assert.That(Object.FindFirstObjectByType<TrainingServer>(), Is.Null);
+            Assert.That(Object.FindFirstObjectByType<GrpcTrainingServer>(), Is.Null);
             Assert.That(Object.FindFirstObjectByType<PolicyRunner>().IsRunning, Is.False);
             yield return new UnityEngine.TestTools.ExitPlayMode();
         }
@@ -69,7 +69,7 @@ namespace AMD.Schola.Samples.TrainingDemo.Tests
                 Assert.That(agent.Actuators.Count, Is.EqualTo(1));
                 Assert.That(agent.Actuators[0].MaxDisplacement, Is.EqualTo(0.1f));
                 Assert.That(
-                    Object.FindFirstObjectByType<TrainingServer>() != null,
+                    Object.FindFirstObjectByType<GrpcTrainingServer>() != null,
                     Is.EqualTo(!inference)
                 );
                 var runner = Object.FindFirstObjectByType<PolicyRunner>();
@@ -92,7 +92,12 @@ namespace AMD.Schola.Samples.TrainingDemo.Tests
                     delta.Values.AddRange(new[] { 0.1f, 0f, 0f });
                     action.Points["translate"] = delta;
                     for (var i = 0; i < 20; i++)
-                        environment.Step(action);
+                        environment.Step(
+                            new System.Collections.Generic.Dictionary<string, Point>
+                            {
+                                [ScholaEnvironment.DefaultAgentId] = action,
+                            }
+                        );
                     Assert.That(agent.transform.position.x, Is.GreaterThan(initial.x + 1.7f));
                     environment.Reset();
                     Assert.That(agent.transform.position, Is.EqualTo(initial));

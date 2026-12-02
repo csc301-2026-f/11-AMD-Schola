@@ -9,7 +9,7 @@ namespace AMD.Schola.Tests.Environment
 {
     /// <summary>
     /// Shared EditMode harness: environment GameObject with a child agent that has
-    /// PositionSensor, scripted reward/status, an in-memory sink, and a TranslateActuator
+    /// PositionSensor, scripted reward/status, and a TranslateActuator
     /// that may sit on the agent, a sibling, or a parent.
     /// Fakes are nested types so Unity can AddComponent them from this Editor test assembly.
     /// </summary>
@@ -88,42 +88,6 @@ namespace AMD.Schola.Tests.Environment
             }
         }
 
-        /// <summary>
-        /// Test-only in-memory <see cref="ITrainingStateSink"/>. US4 placeholder stand-in for Python.
-        /// </summary>
-        public sealed class InMemoryTrainingStateSink : ITrainingStateSink
-        {
-            public List<AgentState> States { get; } = new List<AgentState>();
-
-            public List<InitialAgentState> InitialStates { get; } = new List<InitialAgentState>();
-
-            public List<IReadOnlyDictionary<string, AgentState>> StateMaps { get; } =
-                new List<IReadOnlyDictionary<string, AgentState>>();
-
-            public List<IReadOnlyDictionary<string, InitialAgentState>> InitialStateMaps { get; } =
-                new List<IReadOnlyDictionary<string, InitialAgentState>>();
-
-            public void SubmitState(AgentState state)
-            {
-                States.Add(state);
-            }
-
-            public void SubmitInitialState(InitialAgentState state)
-            {
-                InitialStates.Add(state);
-            }
-
-            public void SubmitStates(IReadOnlyDictionary<string, AgentState> states)
-            {
-                StateMaps.Add(states);
-            }
-
-            public void SubmitInitialStates(IReadOnlyDictionary<string, InitialAgentState> states)
-            {
-                InitialStateMaps.Add(states);
-            }
-        }
-
         public GameObject EnvGo { get; private set; }
         public GameObject AgentGo { get; private set; }
         public GameObject ActuatorGo { get; private set; }
@@ -133,7 +97,6 @@ namespace AMD.Schola.Tests.Environment
         public TranslateActuator Actuator { get; private set; }
         public ScriptedReward Reward { get; private set; }
         public ScriptedEpisodeStatus Status { get; private set; }
-        public InMemoryTrainingStateSink Sink { get; private set; }
 
         public static ScholaEnvironmentTestFixture Create(
             ActuatorPlacement actuatorPlacement = ActuatorPlacement.OnAgent
@@ -181,14 +144,31 @@ namespace AMD.Schola.Tests.Environment
             fixture.Agent.SetSensors(new[] { fixture.Sensor });
             fixture.Agent.SetActuators(new[] { fixture.Actuator });
 
-            fixture.Sink = new InMemoryTrainingStateSink();
             fixture.Environment.SetAgent(fixture.Agent);
-            fixture.Environment.SetReward(fixture.Reward);
-            fixture.Environment.SetEpisodeStatus(fixture.Status);
-            fixture.Environment.SetTrainingStateSink(fixture.Sink);
-
             fixture.Environment.Initialize();
             return fixture;
+        }
+
+        /// <summary>Initializes the environment and returns the lone agent's definition.</summary>
+        public InteractionDefinition Initialize()
+        {
+            return Environment.Initialize()[ScholaEnvironment.DefaultAgentId];
+        }
+
+        /// <summary>Resets the environment and returns the lone agent's initial state.</summary>
+        public InitialAgentState Reset()
+        {
+            return Environment.Reset()[ScholaEnvironment.DefaultAgentId];
+        }
+
+        /// <summary>Steps the lone agent with <paramref name="action"/> and returns its state.</summary>
+        public AgentState Step(Point action)
+        {
+            var actions = new Dictionary<string, Point>
+            {
+                [ScholaEnvironment.DefaultAgentId] = action,
+            };
+            return Environment.Step(actions)[ScholaEnvironment.DefaultAgentId];
         }
 
         static void SetLocalPose(Transform t, Vector3 localPosition)

@@ -16,8 +16,7 @@ namespace AMD.Schola.Tests.Training
         {
             public bool Terminated,
                 Truncated;
-            public int RewardResets,
-                StatusResets;
+            public int Resets;
 
             public float ComputeReward() => transform.localPosition.x;
 
@@ -27,13 +26,10 @@ namespace AMD.Schola.Tests.Training
                 truncated = Truncated;
             }
 
-            // The environment notifies each interface separately, even when one
-            // component implements both. Count each role, not both notifications.
-            void IReward.OnEpisodeReset() => RewardResets++;
-
-            void IEpisodeStatus.OnEpisodeReset()
+            // The unified environment resets a component that supplies both hooks once.
+            public void OnEpisodeReset()
             {
-                StatusResets++;
+                Resets++;
                 Terminated = Truncated = false;
             }
         }
@@ -50,13 +46,13 @@ namespace AMD.Schola.Tests.Training
 
         TrainingBatchSession Create(int mode)
         {
-            var environments = new IMultiAgentEnvironment[2];
+            var environments = new IScholaEnvironment[2];
             for (var env = 0; env < 2; env++)
             {
                 var root = new GameObject($"Environment {env}");
                 root.transform.SetParent(m_Root.transform);
                 root.transform.localPosition = new Vector3(0, 0, env * 4);
-                var component = root.AddComponent<ScholaMultiAgentEnvironment>();
+                var component = root.AddComponent<ScholaEnvironment>();
                 var agents = new List<KeyValuePair<string, ScholaAgent>>();
                 for (var slot = 0; slot < 2; slot++)
                 {
@@ -133,8 +129,7 @@ namespace AMD.Schola.Tests.Training
         {
             for (var slot = 0; slot < 2; slot++)
             {
-                Assert.That(m_Episodes[env, slot].RewardResets, Is.EqualTo(expected));
-                Assert.That(m_Episodes[env, slot].StatusResets, Is.EqualTo(expected));
+                Assert.That(m_Episodes[env, slot].Resets, Is.EqualTo(expected));
             }
         }
 

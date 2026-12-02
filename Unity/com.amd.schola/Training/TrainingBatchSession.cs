@@ -14,7 +14,7 @@ namespace AMD.Schola.Training
         bool m_Started;
         int m_AutoReset;
 
-        public TrainingBatchSession(IReadOnlyList<IMultiAgentEnvironment> environments)
+        public TrainingBatchSession(IReadOnlyList<IScholaEnvironment> environments)
         {
             if (environments == null || environments.Count == 0)
                 throw new ArgumentException(
@@ -31,10 +31,8 @@ namespace AMD.Schola.Training
         {
             try
             {
-                if (request == null || request.version != TrainingWire.Version)
-                    throw new ArgumentException(
-                        TrainingWire.VersionMismatch(request?.version ?? 0)
-                    );
+                if (request == null)
+                    throw new ArgumentNullException(nameof(request));
                 switch (request.command)
                 {
                     case "start":
@@ -56,8 +54,11 @@ namespace AMD.Schola.Training
                     default:
                         throw new ArgumentException("Unknown training command.");
                 }
-                // Keep the version-2 single-environment message shape usable.
-                if (m_Sessions.Length == 1 && request.environments == null)
+                // Keep the single-environment request shape usable, including JsonUtility's empty arrays.
+                if (
+                    m_Sessions.Length == 1
+                    && (request.environments == null || request.environments.Length == 0)
+                )
                 {
                     if (request.command == "step" && m_NeedsReset)
                         throw new InvalidOperationException(

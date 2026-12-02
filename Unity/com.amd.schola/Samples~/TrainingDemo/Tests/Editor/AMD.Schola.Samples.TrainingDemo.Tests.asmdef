@@ -3,6 +3,7 @@
   "references": [
     "AMD.Schola.Runtime",
     "AMD.Schola.Training",
+    "AMD.Schola.Training.Grpc",
     "AMD.Schola.Inference",
     "AMD.Schola.Samples.TrainingDemo",
     "AMD.Schola.Samples.TrainingDemo.Editor",

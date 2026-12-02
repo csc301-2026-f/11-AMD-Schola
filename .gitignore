@@ -18,6 +18,11 @@
 *.dylib
 *.dll
 
+# Unity Editor Grpc.Core plugins for GrpcTrainingServer (must be in the package)
+!Unity/com.amd.schola/Plugins/Grpc/**/*.dll
+!Unity/com.amd.schola/Plugins/Grpc/**/*.so
+!Unity/com.amd.schola/Plugins/Grpc/**/*.dylib
+
 # Fortran module files
 *.mod
 

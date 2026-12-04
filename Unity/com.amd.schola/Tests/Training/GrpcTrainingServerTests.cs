@@ -207,7 +207,7 @@ namespace AMD.Schola.Tests.Training
                 server.StartServer(environments, 0);
                 Assert.That(server.RegisteredEnvironments, Has.Count.EqualTo(count));
                 Assert.Throws<InvalidOperationException>(() =>
-                    server.SetEnvironments(Array.Empty<ScholaEnvironment>())
+                    server.SetEnvironments(Array.Empty<ScholaEnvironmentComponent>())
                 );
                 Exchange(
                     server,
@@ -373,12 +373,12 @@ namespace AMD.Schola.Tests.Training
             var server = root.AddComponent<GrpcTrainingServer>();
             try
             {
-                var environments = new ScholaEnvironment[2];
+                var environments = new MultiAgentEnvironment[2];
                 for (var i = 0; i < 2; i++)
                 {
                     var go = new GameObject("Environment " + i);
                     go.transform.SetParent(root.transform);
-                    var environment = go.AddComponent<ScholaEnvironment>();
+                    var environment = go.AddComponent<MultiAgentEnvironment>();
                     environment.SetAgents(
                         new[]
                         {
@@ -397,7 +397,11 @@ namespace AMD.Schola.Tests.Training
                     server.SetEnvironments(new[] { environments[0], environments[0] })
                 );
                 // This legacy field has no agents. The list must take priority over it.
-                SetSerializedField(server, "m_Environment", root.AddComponent<ScholaEnvironment>());
+                SetSerializedField(
+                    server,
+                    "m_Environment",
+                    root.AddComponent<SingleAgentEnvironment>()
+                );
                 SetSerializedField(server, "m_Port", 0);
                 server.StartServer();
                 Assert.That(server.RegisteredEnvironments[0], Is.SameAs(environments[1]));
@@ -478,8 +482,8 @@ namespace AMD.Schola.Tests.Training
             AssumeNativeGrpcLoads();
 
             var go = new GameObject("GrpcResolveOwn");
-            AddTranslateAgent(go, "Agent", "position");
-            go.AddComponent<ScholaEnvironment>();
+            var agent = AddTranslateAgent(go, "Agent", "position");
+            go.AddComponent<SingleAgentEnvironment>().SetAgent(agent);
             var server = go.AddComponent<GrpcTrainingServer>();
             SetSerializedField(server, "m_Port", 0);
             try
@@ -500,7 +504,7 @@ namespace AMD.Schola.Tests.Training
                     );
                 }
 
-                Assert.That(DefinitionIds(server), Is.EqualTo(ScholaEnvironment.DefaultAgentId));
+                Assert.That(DefinitionIds(server), Is.EqualTo(SingleAgentAdapter.DefaultAgentId));
             }
             finally
             {
@@ -516,7 +520,7 @@ namespace AMD.Schola.Tests.Training
 
             var go = new GameObject("GrpcResolveAssigned");
             var other = new GameObject("GrpcAssignedEnvironment");
-            go.AddComponent<ScholaEnvironment>()
+            go.AddComponent<MultiAgentEnvironment>()
                 .SetAgents(
                     new[]
                     {
@@ -526,7 +530,7 @@ namespace AMD.Schola.Tests.Training
                         ),
                     }
                 );
-            var assigned = other.AddComponent<ScholaEnvironment>();
+            var assigned = other.AddComponent<MultiAgentEnvironment>();
             assigned.SetAgents(
                 new[]
                 {
@@ -575,7 +579,7 @@ namespace AMD.Schola.Tests.Training
             var go = new GameObject("GrpcMultiAgentDefinition");
             var agentA = AddTranslateAgent(go, "A", "position");
             var agentB = AddTranslateAgent(go, "B", "position");
-            var environment = go.AddComponent<ScholaEnvironment>();
+            var environment = go.AddComponent<MultiAgentEnvironment>();
             environment.SetAgents(
                 new[]
                 {
@@ -588,7 +592,7 @@ namespace AMD.Schola.Tests.Training
             {
                 try
                 {
-                    server.StartServer(environment, 0);
+                    server.StartServer(environment.AsTrainingEnvironment(), 0);
                 }
                 catch (DllNotFoundException error)
                 {
@@ -618,14 +622,14 @@ namespace AMD.Schola.Tests.Training
 
             var go = new GameObject("GrpcLoopback");
             var agent = AddTranslateAgent(go, "Agent", "position");
-            var environment = go.AddComponent<ScholaEnvironment>();
+            var environment = go.AddComponent<SingleAgentEnvironment>();
             environment.SetAgent(agent);
             var server = go.AddComponent<GrpcTrainingServer>();
             try
             {
                 try
                 {
-                    server.StartServer(environment, 0);
+                    server.StartServer(environment.AsTrainingEnvironment(), 0);
                 }
                 // Every Editor platform except osx-arm64 ships a native library, so a load
                 // failure is a packaging bug rather than a reason to skip.

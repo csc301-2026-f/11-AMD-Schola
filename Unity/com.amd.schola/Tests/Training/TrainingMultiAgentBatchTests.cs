@@ -52,7 +52,7 @@ namespace AMD.Schola.Tests.Training
                 var root = new GameObject($"Environment {env}");
                 root.transform.SetParent(m_Root.transform);
                 root.transform.localPosition = new Vector3(0, 0, env * 4);
-                var component = root.AddComponent<ScholaEnvironment>();
+                var component = root.AddComponent<MultiAgentEnvironment>();
                 var agents = new List<KeyValuePair<string, ScholaAgent>>();
                 for (var slot = 0; slot < 2; slot++)
                 {

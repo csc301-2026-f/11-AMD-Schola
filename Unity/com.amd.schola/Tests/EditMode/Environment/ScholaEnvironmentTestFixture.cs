@@ -91,7 +91,8 @@ namespace AMD.Schola.Tests.Environment
         public GameObject EnvGo { get; private set; }
         public GameObject AgentGo { get; private set; }
         public GameObject ActuatorGo { get; private set; }
-        public ScholaEnvironment Environment { get; private set; }
+        public SingleAgentEnvironment Environment { get; private set; }
+        public IScholaEnvironment TrainingEnvironment { get; private set; }
         public ScholaAgent Agent { get; private set; }
         public PositionSensor Sensor { get; private set; }
         public TranslateActuator Actuator { get; private set; }
@@ -104,8 +105,8 @@ namespace AMD.Schola.Tests.Environment
         {
             var fixture = new ScholaEnvironmentTestFixture();
 
-            fixture.EnvGo = new GameObject("ScholaEnvironment");
-            fixture.Environment = fixture.EnvGo.AddComponent<ScholaEnvironment>();
+            fixture.EnvGo = new GameObject("SingleAgentEnvironment");
+            fixture.Environment = fixture.EnvGo.AddComponent<SingleAgentEnvironment>();
 
             fixture.AgentGo = new GameObject("ScholaAgent");
             fixture.ActuatorGo =
@@ -145,20 +146,21 @@ namespace AMD.Schola.Tests.Environment
             fixture.Agent.SetActuators(new[] { fixture.Actuator });
 
             fixture.Environment.SetAgent(fixture.Agent);
-            fixture.Environment.Initialize();
+            fixture.TrainingEnvironment = fixture.Environment.AsTrainingEnvironment();
+            fixture.TrainingEnvironment.Initialize();
             return fixture;
         }
 
         /// <summary>Initializes the environment and returns the lone agent's definition.</summary>
         public InteractionDefinition Initialize()
         {
-            return Environment.Initialize()[ScholaEnvironment.DefaultAgentId];
+            return TrainingEnvironment.Initialize()[SingleAgentAdapter.DefaultAgentId];
         }
 
         /// <summary>Resets the environment and returns the lone agent's initial state.</summary>
         public InitialAgentState Reset()
         {
-            return Environment.Reset()[ScholaEnvironment.DefaultAgentId];
+            return TrainingEnvironment.Reset()[SingleAgentAdapter.DefaultAgentId];
         }
 
         /// <summary>Steps the lone agent with <paramref name="action"/> and returns its state.</summary>
@@ -166,9 +168,9 @@ namespace AMD.Schola.Tests.Environment
         {
             var actions = new Dictionary<string, Point>
             {
-                [ScholaEnvironment.DefaultAgentId] = action,
+                [SingleAgentAdapter.DefaultAgentId] = action,
             };
-            return Environment.Step(actions)[ScholaEnvironment.DefaultAgentId];
+            return TrainingEnvironment.Step(actions)[SingleAgentAdapter.DefaultAgentId];
         }
 
         static void SetLocalPose(Transform t, Vector3 localPosition)

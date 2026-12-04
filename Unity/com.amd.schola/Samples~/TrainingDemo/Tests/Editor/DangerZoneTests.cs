@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Advanced Micro Devices, Inc. All Rights Reserved.
 using System.Collections.Generic;
+using AMD.Schola;
 using AMD.Schola.Samples.TrainingDemo.Editor;
 using NUnit.Framework;
 using UnityEditor.SceneManagement;
@@ -9,7 +10,7 @@ namespace AMD.Schola.Samples.TrainingDemo.Tests
 {
     public sealed class DangerZoneTests
     {
-        ScholaEnvironment m_Environment;
+        IScholaEnvironment m_Environment;
         DangerZoneTask m_Task;
 
         [SetUp]
@@ -19,8 +20,9 @@ namespace AMD.Schola.Samples.TrainingDemo.Tests
             if (Application.isPlaying)
                 return;
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-            m_Environment = DangerZoneSceneBuilder.Populate(false);
-            m_Task = m_Environment.GetComponent<DangerZoneTask>();
+            var component = DangerZoneSceneBuilder.Populate(false);
+            m_Task = component.GetComponent<DangerZoneTask>();
+            m_Environment = component.AsTrainingEnvironment();
             m_Environment.Initialize();
             m_Environment.Reset();
         }
@@ -33,7 +35,7 @@ namespace AMD.Schola.Samples.TrainingDemo.Tests
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
         }
 
-        const string Id = ScholaEnvironment.DefaultAgentId;
+        const string Id = SingleAgentAdapter.DefaultAgentId;
 
         AgentState Step(Point action) =>
             m_Environment.Step(new Dictionary<string, Point> { [Id] = action })[Id];

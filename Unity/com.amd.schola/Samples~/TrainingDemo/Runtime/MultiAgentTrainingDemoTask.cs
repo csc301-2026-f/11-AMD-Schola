@@ -7,7 +7,7 @@ namespace AMD.Schola.Samples.TrainingDemo
 {
     /// <summary>
     /// Reward and episode hooks for one cube of a team, each reaching its own target.
-    /// Add one to every agent GameObject so <see cref="ScholaEnvironment"/> finds it for
+    /// Add one to every agent GameObject so <see cref="MultiAgentEnvironment"/> finds it for
     /// that agent.
     /// </summary>
     /// <remarks>

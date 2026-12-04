@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Advanced Micro Devices, Inc. All Rights Reserved.
+using AMD.Schola;
 using AMD.Schola.Samples.TrainingDemo.Editor;
 using AMD.Schola.Training;
 using NUnit.Framework;
@@ -82,7 +83,9 @@ namespace AMD.Schola.Samples.TrainingDemo.Tests
                 }
                 else
                 {
-                    var environment = Object.FindFirstObjectByType<ScholaEnvironment>();
+                    var environmentComponent =
+                        Object.FindFirstObjectByType<SingleAgentEnvironment>();
+                    var environment = environmentComponent.AsTrainingEnvironment();
                     environment.Initialize();
                     environment.Reset();
                     // Reach the goal via real environment steps, then verify snapshot reset.
@@ -95,7 +98,7 @@ namespace AMD.Schola.Samples.TrainingDemo.Tests
                         environment.Step(
                             new System.Collections.Generic.Dictionary<string, Point>
                             {
-                                [ScholaEnvironment.DefaultAgentId] = action,
+                                [SingleAgentAdapter.DefaultAgentId] = action,
                             }
                         );
                     Assert.That(agent.transform.position.x, Is.GreaterThan(initial.x + 1.7f));

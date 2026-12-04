@@ -19,23 +19,25 @@ namespace AMD.Schola.Training
     /// Default port is 8000. Pass <c>-ScholaPort=</c> on the Unity command line to override,
     /// matching Unreal. gRPC callbacks only enqueue work; environment ops run in
     /// <see cref="Update"/> / <see cref="PumpRequests"/> on the main thread.
-    /// Serves an ordered list of <see cref="ScholaEnvironment"/>s. With no list, uses the assigned environment or the one on this GameObject
-    /// when none is assigned. Native Grpc.Core plugins are Editor-only in v1.
+    /// Serves an ordered list of <see cref="ScholaEnvironmentComponent"/> views
+    /// (<see cref="SingleAgentEnvironment"/> or <see cref="MultiAgentEnvironment"/>). With no
+    /// list, uses the assigned environment or the one on this GameObject when none is assigned.
+    /// Native Grpc.Core plugins are Editor-only in v1.
     /// </remarks>
     [DisallowMultipleComponent]
     [AddComponentMenu("Schola/gRPC Training Server")]
     public sealed class GrpcTrainingServer : MonoBehaviour
     {
         [SerializeField]
-        ScholaEnvironment m_Environment;
+        ScholaEnvironmentComponent m_Environment;
 
         [
             SerializeField,
             Tooltip(
-                "Ordered environments on this connection. Leave empty to use Environment or the local ScholaEnvironment."
+                "Ordered environments on this connection. Leave empty to use Environment or the local Single/Multi Agent Environment."
             )
         ]
-        ScholaEnvironment[] m_Environments = Array.Empty<ScholaEnvironment>();
+        ScholaEnvironmentComponent[] m_Environments = Array.Empty<ScholaEnvironmentComponent>();
 
         IReadOnlyList<IScholaEnvironment> m_RegisteredEnvironments =
             Array.Empty<IScholaEnvironment>();
@@ -77,7 +79,7 @@ namespace AMD.Schola.Training
         public IReadOnlyList<IScholaEnvironment> RegisteredEnvironments => m_RegisteredEnvironments;
 
         /// <summary>Configure the Inspector list before starting the server.</summary>
-        public void SetEnvironments(IEnumerable<ScholaEnvironment> environments)
+        public void SetEnvironments(IEnumerable<ScholaEnvironmentComponent> environments)
         {
             if (m_Running)
                 throw new InvalidOperationException(
@@ -86,8 +88,31 @@ namespace AMD.Schola.Training
             if (environments == null)
                 throw new ArgumentNullException(nameof(environments));
             var snapshot = environments.ToArray();
-            ValidateEnvironments(snapshot);
+            ValidateEnvironments(ResolveTrainingEnvironments(snapshot));
             m_Environments = snapshot;
+        }
+
+        static IScholaEnvironment[] ResolveTrainingEnvironments(
+            IReadOnlyList<ScholaEnvironmentComponent> environments
+        )
+        {
+            if (environments == null || environments.Count == 0)
+                throw new ArgumentException(
+                    "Register at least one environment.",
+                    nameof(environments)
+                );
+            var resolved = new IScholaEnvironment[environments.Count];
+            for (var i = 0; i < environments.Count; i++)
+            {
+                var component = environments[i];
+                if (component == null)
+                    throw new ArgumentException(
+                        "Registered environments cannot be null.",
+                        nameof(environments)
+                    );
+                resolved[i] = component.AsTrainingEnvironment();
+            }
+            return resolved;
         }
 
         static IScholaEnvironment[] ValidateEnvironments(
@@ -143,16 +168,24 @@ namespace AMD.Schola.Training
             if (m_Running)
                 return;
             if (m_Environments != null && m_Environments.Length > 0)
-                StartServer(m_Environments, ResolvePort(m_Port), m_RequestTimeoutSeconds);
+                StartServer(
+                    ResolveTrainingEnvironments(m_Environments),
+                    ResolvePort(m_Port),
+                    m_RequestTimeoutSeconds
+                );
             else
             {
                 if (m_Environment == null)
-                    m_Environment = GetComponent<ScholaEnvironment>();
+                    m_Environment = GetComponent<ScholaEnvironmentComponent>();
                 if (m_Environment == null)
                     throw new InvalidOperationException(
-                        "Assign a ScholaEnvironment to the gRPC training server."
+                        "Assign a Single Agent Environment or Multi Agent Environment to the gRPC training server."
                     );
-                StartServer(m_Environment, ResolvePort(m_Port), m_RequestTimeoutSeconds);
+                StartServer(
+                    m_Environment.AsTrainingEnvironment(),
+                    ResolvePort(m_Port),
+                    m_RequestTimeoutSeconds
+                );
             }
 
             // Passing -ScholaDisableScript on the command line overrides the setting

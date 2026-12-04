@@ -58,16 +58,25 @@ classDiagram
   }
 
   %% —— Unity Runtime US1–US3 ——
+  class ScholaEnvironmentComponent {
+    <<abstract>>
+    +AsTrainingEnvironment() IScholaEnvironment
+  }
+  class SingleAgentEnvironment {
+    +SetAgent(ScholaAgent)
+  }
+  class SingleAgentAdapter {
+    +DefaultAgentId SingleAgent
+  }
+  class MultiAgentEnvironment {
+    +SetAgent(id ScholaAgent)
+    +SetAgents(map)
+  }
   class IScholaEnvironment {
     <<interface>>
     +Initialize() map~string InteractionDefinition~
     +Reset() map~string InitialAgentState~
     +Step(map) map~string AgentState~
-  }
-  class ScholaEnvironment {
-    +DefaultAgentId SingleAgent
-    +SetAgent(ScholaAgent)
-    +SetAgents(map)
   }
   class IAgent {
     <<interface>>
@@ -150,12 +159,19 @@ classDiagram
   TrainingScriptSettings ..> LaunchableScript
   TrainingSession ..> TrainingWire
   TrainingSession --> IScholaEnvironment
+  GrpcTrainingServer ..> ScholaEnvironmentComponent : serializes views
 
-  ScholaEnvironment ..|> IScholaEnvironment
-  ScholaEnvironment "1" *-- "*" ScholaAgent : by agent id
-  ScholaEnvironment ..> IReward : optional
-  ScholaEnvironment ..> IEpisodeStatus : optional
-  ScholaEnvironment ..> AgentState : Step
+  ScholaEnvironmentComponent <|-- SingleAgentEnvironment
+  ScholaEnvironmentComponent <|-- MultiAgentEnvironment
+  SingleAgentEnvironment --> SingleAgentAdapter : AsTrainingEnvironment
+  SingleAgentAdapter ..|> IScholaEnvironment
+  MultiAgentEnvironment ..|> IScholaEnvironment
+  MultiAgentEnvironment "1" *-- "*" ScholaAgent : by agent id
+  SingleAgentEnvironment "1" --> "1" ScholaAgent
+  MultiAgentEnvironment ..> IReward : optional
+  MultiAgentEnvironment ..> IEpisodeStatus : optional
+  SingleAgentAdapter ..> AgentState : Step
+  MultiAgentEnvironment ..> AgentState : Step
 
   ScholaAgent ..|> IAgent
   PositionSensor ..|> ISensor
@@ -171,7 +187,7 @@ classDiagram
   SimpleStepper --> IAgent
 ```
 
-**Cardinality:** One Unity environment per server (index 0). Agents are keyed by id, and a lone agent with no id is called `"SingleAgent"`. Python `GymEnv` stays one agent per env; `schola unity train` uses SB3 `VecEnv` and can train many agents on that single env (shared policy).
+**Cardinality:** One or more `ScholaEnvironmentComponent` views per server (ordered indices). **Single Agent Environment** always trains under `"SingleAgent"` via `SingleAgentAdapter`. **Multi Agent Environment** keys agents by id (blank id → GameObject name only). Python `GymEnv` stays one agent per env; `schola unity train` uses SB3 `VecEnv` and can train many agents on one env (shared policy).
 
 **Sensor/actuator lists:** `ScholaAgent` stores concrete `PositionSensor` / `TranslateActuator` lists, not `ISensor` / `IActuator`. New sensor or actuator types require an agent code change.
 
@@ -271,7 +287,7 @@ sequenceDiagram
 
 Short comparison for partner discussions (no full Unreal UML here):
 
-1. **Environments** — Unity has one `IScholaEnvironment` contract keyed by agent id, like Unreal's type-erased `IScholaEnvironment`. Unreal needs separate single- and multi-agent interfaces for Blueprints, but Unity does not, so one `ScholaEnvironment` serves both and a lone agent with no id is called `"SingleAgent"`. The finished-agent rule that Unreal keeps in `TScholaEnvironment::Step` lives in `TrainingSession`.
+1. **Environments** — Authors pick **Single Agent Environment** (box API, `SetAgent`) or **Multi Agent Environment** (dictionary API). Training resolves views through `AsTrainingEnvironment()`: `SingleAgentAdapter` implements `IScholaEnvironment` with a fixed `"SingleAgent"` key; `MultiAgentEnvironment` implements `IScholaEnvironment` directly. This mirrors Unreal's view/adapter split. `GrpcTrainingServer` serializes `ScholaEnvironmentComponent` and resolves before stepping. The finished-agent rule that Unreal keeps in `TScholaEnvironment::Step` lives in `TrainingSession`.
 2. **Agent surface** — Unreal `IAgent` includes `Define` / status; Unity `IAgent` is Observe/Act only (`Define` is concrete on `ScholaAgent`).
 3. **Reward / done** — Unreal fills reward and flags inside env `Step`; Unity splits them into optional `IReward` / `IEpisodeStatus` (no Runtime framework class; samples implement them).
 4. **Connector** — Both engines host `GymService` in-process: Unreal through `URPCGymConnector`, Unity through `GrpcTrainingServer`. Same RPCs, default port 8000, `-ScholaPort=` override and Python client. Both serve multiple environments on one connection; Unity uses the ordered Environments list for ids.

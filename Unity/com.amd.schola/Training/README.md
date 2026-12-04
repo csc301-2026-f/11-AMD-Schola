@@ -3,16 +3,21 @@
 This folder contains the Unity-side training connection. `GrpcTrainingServer`
 hosts Schola's `GymService` in-process and dispatches requests to
 `TrainingBatchSession` on Unity's main thread. It owns one `TrainingSession` per
-registered environment. Each session speaks
-`IScholaEnvironment`, where a lone agent with no id is called `SingleAgent`.
+registered environment. The Inspector holds `ScholaEnvironmentComponent` views
+(`SingleAgentEnvironment` or `MultiAgentEnvironment`); each session speaks the
+`IScholaEnvironment` from `AsTrainingEnvironment()`.
 
 Unity follows Unreal's communication strategy: the engine hosts Schola's
 `GymService` in-process and Python connects with `GrpcProtocol`.
 
 - `Grpc/GrpcTrainingServer.cs` is the component (Unreal: `URPCGymConnector`). It
   listens on `127.0.0.1` with insecure credentials, default port **8000**,
-  overridden by `-ScholaPort=` exactly as in Unreal. gRPC threads only enqueue
-  work; `Update` runs at most one request per frame on the main thread.
+  overridden by `-ScholaPort=` exactly as in Unreal. It serializes
+  `ScholaEnvironmentComponent` views and resolves each through
+  `AsTrainingEnvironment()` before stepping. A **Single Agent Environment**
+  wires **`SingleAgent`** via `SingleAgentAdapter.DefaultAgentId`; a **Multi
+  Agent Environment** implements `IScholaEnvironment` directly. gRPC threads only
+  enqueue work; `Update` runs at most one request per frame on the main thread.
 - `Grpc/GymServiceImpl.cs` implements `StartGymConnector`,
   `RequestTrainingDefinition` and `UpdateState`, mapping protobuf onto
   `TrainingBatchSession` through `ProtoTrainingMapper`, preserving ordered
@@ -21,8 +26,7 @@ Unity follows Unreal's communication strategy: the engine hosts Schola's
   independent episode lifecycles, and requires a full reset after a failed step.
   The **Environments** Inspector list defines ids in registration order; an empty
   list retains the assigned/local single-environment fallback.
-- `TrainingSession.cs` drives `IScholaEnvironment` (a lone agent with no id is
-  called `SingleAgent`) and implements
+- `TrainingSession.cs` drives `IScholaEnvironment` and implements
   reset modes, episode completion and action validation. `TrainingWire.cs` holds
   the in-memory request/response types and space/point conversions it uses.
 - `Generated/` holds C# bindings for `Proto/`; `../Plugins/Grpc/` holds the

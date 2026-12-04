@@ -6,8 +6,8 @@ US1 (observations), US2 (actions), US3 (episodes), US4 (train through Schola), a
 
 The Unity package has three cooperating layers:
 
-1. **Runtime agent and environment (US1–US3)** — Sensors collect observations, actuators apply actions, `ScholaAgent` aggregates them. One `ScholaEnvironment` runs one agent or many, each keyed by an id, with optional reward and episode status for each agent.
-2. **Training connection (US4)** — As in Unreal, Unity hosts Schola’s `GymService` gRPC API in-process: `GrpcTrainingServer` → `GymServiceImpl` → `TrainingSession` → `IScholaEnvironment`, which `ScholaEnvironment` implements. Python connects with `GrpcProtocol`, the same client it uses for Unreal. The server can launch the trainer on Play (**Run Script On Play**). Python `GymEnv` remains one agent per env; `schola unity train` uses SB3 `VecEnv` so it can also train a scene with several agents (shared policy, agents finish together). A lone agent with no id is sent under `"SingleAgent"`.
+1. **Runtime agent and environment (US1–US3)** — Sensors collect observations, actuators apply actions, `ScholaAgent` aggregates them. Authors attach **Single Agent Environment** (one agent, box API) or **Multi Agent Environment** (dictionary API, agents keyed by id). Both extend `ScholaEnvironmentComponent` and share `EnvironmentAgentBinder` for reward/status lookup. Optional `IReward` / `IEpisodeStatus` per agent.
+2. **Training connection (US4)** — As in Unreal, Unity hosts Schola’s `GymService` gRPC API in-process: `GrpcTrainingServer` → `GymServiceImpl` → `TrainingSession` → `IScholaEnvironment`, resolved from each view via `AsTrainingEnvironment()` (`SingleAgentAdapter` or `MultiAgentEnvironment`). Python connects with `GrpcProtocol`, the same client it uses for Unreal. The server can launch the trainer on Play (**Run Script On Play**). Python `GymEnv` remains one agent per env; `schola unity train` uses SB3 `VecEnv` so it can also train a scene with several agents (shared policy, agents finish together). **Single Agent Environment** always wires the lone agent as `"SingleAgent"`.
 3. **Local inference (US5)** — `PolicyRunner` / `SentisPolicy` drive the same `IAgent.Observe` / `IAgent.Act` loop without rewards, episode flags, or Python.
 
 Both training and inference share the agent’s observation and action path. Only training uses the environment’s reward, terminated/truncated, reset, and gRPC connection.
@@ -16,8 +16,12 @@ Both training and inference share the agent’s observation and action path. Onl
 flowchart LR
   subgraph shared ["Shared Runtime US1 to US3"]
     Agent["ScholaAgent"]
-    Env["ScholaEnvironment one or many agents"]
-    Env --> Agent
+    Single["SingleAgentEnvironment"]
+    Multi["MultiAgentEnvironment"]
+    Adapter["SingleAgentAdapter"]
+    Single --> Adapter
+    Multi --> Agent
+    Adapter --> Agent
   end
 
   subgraph train ["Training US4"]
@@ -26,7 +30,8 @@ flowchart LR
     Session["TrainingSession"]
     EnvIface["IScholaEnvironment"]
     Py --> Server --> Session --> EnvIface
-    EnvIface --> Env
+    EnvIface --> Adapter
+    EnvIface --> Multi
   end
 
   subgraph infer ["Inference US5"]
@@ -91,17 +96,23 @@ flowchart TB
   end
 
   subgraph unityRuntime ["Unity Runtime US1 to US3 — implemented"]
-    env["ScholaEnvironment"]
+    singleView["SingleAgentEnvironment"]
+    multiView["MultiAgentEnvironment"]
+    adapter["SingleAgentAdapter"]
     envIface["IScholaEnvironment"]
     agent["ScholaAgent"]
     sensors["ISensor / PositionSensor"]
     actuators["IActuator / TranslateActuator"]
     reward["IReward placeholder"]
     status["IEpisodeStatus placeholder"]
-    env --> envIface
-    env -->|"one or many, by id"| agent
-    env -.->|"per agent"| reward
-    env -.->|"per agent"| status
+    singleView --> adapter --> envIface
+    multiView --> envIface
+    multiView -->|"many, by id"| agent
+    adapter -->|"SingleAgent"| agent
+    multiView -.->|"per agent"| reward
+    multiView -.->|"per agent"| status
+    adapter -.->|"per agent"| reward
+    adapter -.->|"per agent"| status
     sensors --> agent
     agent --> actuators
   end
@@ -267,7 +278,7 @@ Sources: `Runtime/Sensors/`, `Runtime/Actuators/`, `Runtime/Agent/`, `Runtime/Po
 
 ## 3. Episodes and environment (US3)
 
-**What to take away:** One `ScholaEnvironment` component runs one agent or many, and every agent is keyed by a string id. `Initialize`, `Reset` and `Step` all take and return maps keyed by that id, because `AgentState` has no agent-id field. Reward and episode status come from optional components that the environment finds for each agent. The environment only moves the agents it is given actions for, and the rule for agents that finish before the others lives in `TrainingSession` (see [§4.1](#41-shipped-connection)).
+**What to take away:** User-facing **Single Agent Environment** and **Multi Agent Environment** components extend `ScholaEnvironmentComponent`. Training hosts resolve `IScholaEnvironment` through `AsTrainingEnvironment()`. The adapter path always keys the lone agent `"SingleAgent"`; the multi path keys agents by string id (blank id → GameObject name only, never `"SingleAgent"`). `Initialize`, `Reset` and `Step` on `IScholaEnvironment` take and return maps keyed by that id, because `AgentState` has no agent-id field. Reward and episode status come from optional components that `EnvironmentAgentBinder` finds for each agent. The environment only moves the agents it is given actions for, and the rule for agents that finish before the others lives in `TrainingSession` (see [§4.1](#41-shipped-connection)).
 
 ### 3.1 Environment types
 
@@ -277,6 +288,24 @@ Sources: `Runtime/Sensors/`, `Runtime/Actuators/`, `Runtime/Agent/`, `Runtime/Po
 classDiagram
   direction TB
 
+  class ScholaEnvironmentComponent {
+    <<abstract>>
+    +AsTrainingEnvironment() IScholaEnvironment
+  }
+  class SingleAgentEnvironment {
+    +SetAgent(ScholaAgent)
+  }
+  class SingleAgentAdapter {
+    +DefaultAgentId SingleAgent
+  }
+  class MultiAgentEnvironment {
+    -m_Agents List~AgentSlot~
+    +SetAgent(id ScholaAgent)
+    +AddAgent(id ScholaAgent)
+    +SetAgents(pairs of id and ScholaAgent)
+  }
+  class EnvironmentAgentBinder {
+  }
   class IScholaEnvironment {
     <<interface>>
     +Initialize() map~string InteractionDefinition~
@@ -284,12 +313,6 @@ classDiagram
     +SetOptions(IReadOnlyDictionary)
     +Reset() map~string InitialAgentState~
     +Step(map~string Point~) map~string AgentState~
-  }
-  class ScholaEnvironment {
-    +DefaultAgentId SingleAgent
-    -m_Agents List~AgentSlot~
-    +SetAgent(ScholaAgent)
-    +SetAgents(pairs of id and ScholaAgent)
   }
   class AgentSlot {
     +Id string
@@ -330,21 +353,34 @@ classDiagram
     +GetStatus(out terminated out truncated)
   }
 
-  ScholaEnvironment ..|> IScholaEnvironment
-  ScholaEnvironment "1" *-- "*" AgentSlot
+  ScholaEnvironmentComponent <|-- SingleAgentEnvironment
+  ScholaEnvironmentComponent <|-- MultiAgentEnvironment
+  SingleAgentEnvironment --> SingleAgentAdapter : AsTrainingEnvironment
+  SingleAgentAdapter ..|> IScholaEnvironment
+  MultiAgentEnvironment ..|> IScholaEnvironment
+  MultiAgentEnvironment "1" *-- "*" AgentSlot
   AgentSlot --> ScholaAgent
-  ScholaEnvironment ..> InteractionDefinition : Initialize
-  ScholaEnvironment ..> InitialAgentState : Reset
-  ScholaEnvironment ..> AgentState : Step
-  ScholaEnvironment ..> IReward : per agent optional
-  ScholaEnvironment ..> IEpisodeStatus : per agent optional
+  SingleAgentAdapter --> EnvironmentAgentBinder
+  MultiAgentEnvironment --> EnvironmentAgentBinder
+  SingleAgentAdapter ..> InteractionDefinition : Initialize
+  MultiAgentEnvironment ..> InteractionDefinition : Initialize
+  SingleAgentAdapter ..> InitialAgentState : Reset
+  MultiAgentEnvironment ..> InitialAgentState : Reset
+  SingleAgentAdapter ..> AgentState : Step
+  MultiAgentEnvironment ..> AgentState : Step
+  EnvironmentAgentBinder ..> IReward : per agent optional
+  EnvironmentAgentBinder ..> IEpisodeStatus : per agent optional
 ```
 
-`IScholaEnvironment` matches Unreal's type-erased `IScholaEnvironment`, with C# return values instead of out-params. Unreal also keeps separate single- and multi-agent interfaces because Blueprints cannot share one, but Unity does not need that split, so a one-agent environment is simply a one-entry map.
+`IScholaEnvironment` matches Unreal's type-erased `IScholaEnvironment`, with C# return values instead of out-params. Unity mirrors Unreal's view/adapter split: **Single Agent Environment** for authors, **SingleAgentAdapter** on the training path (fixed `"SingleAgent"` key); **Multi Agent Environment** implements `IScholaEnvironment` directly with per-agent ids.
 
 ### 3.2 Agents and ids
 
-`Initialize` decides which agents the environment runs and what each one is called. It runs once, so calling it again returns the same definitions and keeps the first pose snapshot. Calling `SetAgent` or `SetAgents` makes the next `Initialize` bind the agents again.
+`Initialize` decides which agents the environment runs and what each one is called. It runs once, so calling it again returns the same definitions and keeps the first pose snapshot. Reconfiguring agents invalidates bindings so the next `Initialize` binds again.
+
+**Single Agent Environment** — assign one agent (`SetAgent` or the **Agent** field). `SingleAgentAdapter.Initialize` always registers that agent under `"SingleAgent"`.
+
+**Multi Agent Environment** — `Initialize` uses the following flow:
 
 ```mermaid
 flowchart TD
@@ -354,16 +390,16 @@ flowchart TD
   found --> any{"at least one agent?"}
   assigned --> any
   any -->|no| fail["throw InvalidOperationException"]
-  any -->|yes| ids["blank id becomes SingleAgent for a lone agent, or the GameObject name when there are several"]
+  any -->|yes| ids["blank id becomes the GameObject name only"]
   ids --> check{"empty slot, same agent twice, or duplicate id?"}
   check -->|yes| fail
   check -->|no| bound["agents bound by id"]
 ```
 
-- A lone agent with no id is called `"SingleAgent"`, the same key Unreal uses, so Python's single-agent tests and scenes keep working.
-- Scenes saved before the agent list existed still work, because their agent sits under the environment and an empty list means every agent under it.
-- `SetAgent(agent)` makes that agent the only one, and `SetAgents` replaces the whole list.
-- Adding a second agent changes a blank id from `"SingleAgent"` to the GameObject name, so multi-agent scenes should give every agent an explicit id. A duplicate id throws with a message that asks for unique ids.
+- **Single Agent Environment:** training always uses the `"SingleAgent"` key (`SingleAgentAdapter.DefaultAgentId`), matching Unreal's single-agent adapter.
+- **Multi Agent Environment:** a blank id resolves to the agent's GameObject name; this path never emits `"SingleAgent"`. An empty **Agents** list auto-collects every active `ScholaAgent` under the GameObject.
+- `SetAgent(id, agent)`, `AddAgent`, and `SetAgents` configure the multi-agent list; `RemoveAgent` / `ClearAgents` clear entries.
+- A duplicate id throws with a message that asks for unique ids.
 
 ### 3.3 Finding reward and episode status
 
@@ -389,7 +425,7 @@ Every id and action is checked before any agent moves, so one bad action leaves 
 ```mermaid
 sequenceDiagram
   actor Caller
-  participant Env as ScholaEnvironment
+  participant Env as IScholaEnvironment
   participant Agent as ScholaAgent
   participant Actuator as TranslateActuator
   participant Reward as IReward
@@ -420,7 +456,7 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
   actor Caller
-  participant Env as ScholaEnvironment
+  participant Env as IScholaEnvironment
   participant Reward as IReward
   participant Status as IEpisodeStatus
   participant Agent as ScholaAgent
@@ -462,7 +498,7 @@ Sources: `Runtime/Environment/`, `Runtime/TrainingDataTypes/`, `Runtime/Common/I
 
 ## 4. Training through Schola (US4)
 
-**What to take away:** Trainers speak the usual Schola `GymService` RPCs to a server Unity hosts, exactly as with Unreal. `GrpcTrainingServer` runs each request on the main thread against `IScholaEnvironment`.
+**What to take away:** Trainers speak the usual Schola `GymService` RPCs to a server Unity hosts, exactly as with Unreal. `GrpcTrainingServer` serializes `ScholaEnvironmentComponent` views and resolves each through `AsTrainingEnvironment()` before running requests on the main thread against `IScholaEnvironment`.
 
 ### 4.1 Shipped connection
 
@@ -481,12 +517,12 @@ flowchart LR
     session["TrainingSession"]
     wire["TrainingWire"]
     envIface["IScholaEnvironment"]
-    env["ScholaEnvironment"]
+    views["SingleAgentEnvironment or MultiAgentEnvironment"]
     batch["TrainingBatchSession ordered environments"]
     server --> gymService --> batch --> session
     session --> wire
     session --> envIface
-    env -.-> envIface
+    views -->|AsTrainingEnvironment| envIface
   end
 
   grpcClient -->|"GymService RPCs"| server
@@ -494,7 +530,7 @@ flowchart LR
 
 Roles:
 
-1. **`GrpcTrainingServer`** — MonoBehaviour (Unreal: `URPCGymConnector`); Grpc.Core server on loopback with insecure credentials (default port 8000, `-ScholaPort=` override); gRPC threads enqueue work and one request runs per `Update` on the main thread; requests not started by their deadline fail with `DEADLINE_EXCEEDED`. Serves the ordered Environments list through `TrainingBatchSession`, with ids starting at 0. An empty list falls back to the Environment field or the component on its own GameObject. Optionally launches a training script on Play via `TrainingScriptSettings` → `LaunchableScript`, and kills it in `StopServer` (see [§4.2](#42-run-script-on-play)).
+1. **`GrpcTrainingServer`** — MonoBehaviour (Unreal: `URPCGymConnector`); Grpc.Core server on loopback with insecure credentials (default port 8000, `-ScholaPort=` override); gRPC threads enqueue work and one request runs per `Update` on the main thread; requests not started by their deadline fail with `DEADLINE_EXCEEDED`. Serializes `ScholaEnvironmentComponent` (`SingleAgentEnvironment` / `MultiAgentEnvironment`) and resolves `AsTrainingEnvironment()` for each entry in the ordered Environments list through `TrainingBatchSession`, with ids starting at 0. An empty list falls back to the Environment field or the component on its own GameObject. Optionally launches a training script on Play via `TrainingScriptSettings` → `LaunchableScript`, and kills it in `StopServer` (see [§4.2](#42-run-script-on-play)).
 2. **`GymServiceImpl`** — Implements `StartGymConnector`, `RequestTrainingDefinition` and `UpdateState`; maps proto ↔ session types with `ProtoTrainingMapper` and session errors to gRPC status codes.
 3. **`TrainingSession`** — Commands `start`, `definition`, `reset`, `step`, `close` against `IScholaEnvironment`. Autoreset: `0=SAME_STEP`, `1=NEXT_STEP`, `2=DISABLED`. The environment is done only when every agent is done. It is also the only place that remembers which agents have finished, as the diagram below shows.
 4. **`TrainingWire`** — In-memory request/response types and encode/decode/validate for spaces and points, with per-agent definition, action and state lists. Kinds: `"dict"` | `"box"` | `"discrete"` | `"multi_binary"` (`shape: [n]`, point `boolValues`).
@@ -507,7 +543,7 @@ How `TrainingSession` handles an agent that finishes before the others, matching
 sequenceDiagram
   participant Py as Python trainer
   participant Ses as TrainingSession
-  participant Env as ScholaEnvironment
+  participant Env as IScholaEnvironment
 
   Py ->> Ses: step with actions for agentA and agentB
   Ses ->> Env: Step(agentA, agentB)
@@ -651,7 +687,7 @@ Sources: `Training/Grpc/GrpcTrainingServer.cs`, `Training/TrainingScriptSettings
 
 ### 4.3 Protocol cardinality
 
-**What to take away:** Proto and Unreal nest many envs and many agents. Unity’s training stack registers one or more environments in a stable order (indices `0..N-1`), each with one or many agents. `TrainingSession` drives `IScholaEnvironment`, and `ScholaEnvironment` returns `map<string, AgentState>` (and the matching definition and initial-state maps). A lone agent with no id is keyed `SingleAgent`, the same key Unreal's single-agent adapter uses, so a one-agent scene is one entry on that path. Python `GymEnv` still assumes 1 env, 1 agent. `GymVectorEnv` / SB3 flatten `(env, agent)` slots (shared spaces, finish together); `RayEnv` uses true multi-agent dicts.
+**What to take away:** Proto and Unreal nest many envs and many agents. Unity’s training stack registers one or more `ScholaEnvironmentComponent` views in a stable order (indices `0..N-1`), resolves each to `IScholaEnvironment`, and steps one or many agents per env. **Single Agent Environment** always returns a one-entry map keyed `SingleAgent` via `SingleAgentAdapter`; **Multi Agent Environment** returns `map<string, AgentState>` keyed by agent id (blank id → GameObject name). Python `GymEnv` still assumes 1 env, 1 agent. `GymVectorEnv` / SB3 flatten `(env, agent)` slots (shared spaces, finish together); `RayEnv` uses true multi-agent dicts.
 
 Proto message nesting (identity lives in maps and repeated env slots):
 
@@ -714,19 +750,20 @@ flowchart LR
   session["TrainingSession one env"]
   envIface["IScholaEnvironment"]
   state["AgentState has no agent-id field"]
-  env["ScholaEnvironment one or many agents by id"]
+  views["SingleAgentEnvironment or MultiAgentEnvironment"]
   gym --> batch --> session --> envIface --> state
-  env --> envIface
+  views -->|AsTrainingEnvironment| envIface
 ```
 
-`ScholaEnvironment` is the only environment on the `TrainingSession` path, and it gives a lone agent with no id the key `SingleAgent`.
+`GrpcTrainingServer` resolves each registered view to `IScholaEnvironment` before `TrainingSession` runs. The single-agent path always exposes one id: `SingleAgent`.
 
 | Layer | Environments | Agents per env | How identity is keyed |
 | --- | --- | --- | --- |
 | Proto `TrainingState` / `TrainingDefinition` | Many (`repeated`) | Many (`map<string, …>`) | env index, then `agent_id` |
 | Unreal `IScholaEnvironment` | Connector holds `TArray` of envs | Many (`TMap<FString, …>`) | `agent_id` string |
 | Unreal `ISingleAgentScholaEnvironment` | One | One, adapter injects `"SingleAgent"` | injected key |
-| Unity `ScholaEnvironment` | One | One or many | `agent_id` string, `"SingleAgent"` for a lone agent with no id |
+| Unity `SingleAgentEnvironment` + `SingleAgentAdapter` | One view | One | always `"SingleAgent"` |
+| Unity `MultiAgentEnvironment` | One view | Many | `agent_id` string; blank id → GameObject name |
 | Unity `TrainingSession` (US4) | One | One or many | Per-agent lists; `ProtoTrainingMapper` maps to proto keys |
 | Unity `TrainingBatchSession` (US4) | Many per connection | One or many per env | Ordered registration index, then agent id |
 | Python `GymEnv` | One | One | 1:1 wrap |
@@ -736,7 +773,7 @@ flowchart LR
 
 No competitive/cooperative configs exist in Unity.
 
-Resets belong to environments, not agent slots. When several SB3 slots share one environment, the sync and async SB3 adapters reset it once, using the first slot's seed, and every slot in it must pass the same reset options or the reset fails before anything resets (see [training guide](../training.md)). Unity's `ScholaEnvironment.Seed` and `SetOptions` stay no-ops.
+Resets belong to environments, not agent slots. When several SB3 slots share one environment, the sync and async SB3 adapters reset it once, using the first slot's seed, and every slot in it must pass the same reset options or the reset fails before anything resets (see [training guide](../training.md)). `Seed` and `SetOptions` on the built-in `IScholaEnvironment` implementations stay no-ops.
 
 ### 4.4 Platform limits (`<<optional>>`)
 
@@ -748,9 +785,10 @@ Current tree is the authority. Context only:
 
 1. **`origin/US4`** — native gRPC spike: generated proto C# plus `GymStartupServer` implementing `StartGymConnector` only. Step/reset unimplemented.
 2. **PR #17 / revert PR #18** — early TCP + JSON bridge was reverted, then restored as a `TrainingServer` + `schola.unity.bridge` path, with Unity-hosted gRPC added beside it later. `TrainingSession` first spoke `IMultiAgentEnvironment` and wrapped single-agent environments in a `SingleAgentEnvironmentAdapter` (since removed).
-3. **Environment refactor** — `IEnvironment`, `IMultiAgentEnvironment`, `SingleAgentEnvironmentAdapter`, `ScholaMultiAgentEnvironment` and the unused `ITrainingStateSink` were merged into `IScholaEnvironment` and one `ScholaEnvironment`, and the finished-agent rule moved into `TrainingSession`.
+3. **Environment refactor** — `IEnvironment`, `IMultiAgentEnvironment`, `SingleAgentEnvironmentAdapter`, `ScholaMultiAgentEnvironment` and the unused `ITrainingStateSink` were merged into `IScholaEnvironment` and one unified `ScholaEnvironment`, and the finished-agent rule moved into `TrainingSession`.
 4. **Inference runner merge** — `StepperRunner` was merged into `PolicyRunner`, which now steps `SimpleStepper` itself every `FramesPerStep` frames.
 5. **TCP phase-out** — `TrainingServer`, the Python bridge and `schola unity bridge` were removed so Unity matches Unreal: the engine hosts `GymService` and Python connects directly. `TrainingSession` speaks `IScholaEnvironment`.
+6. **View/adapter split (current)** — The unified `ScholaEnvironment` was removed again for Unreal parity: user-facing `SingleAgentEnvironment` / `MultiAgentEnvironment` extend `ScholaEnvironmentComponent`; training resolves `SingleAgentAdapter` or `MultiAgentEnvironment` through `AsTrainingEnvironment()`. Shared agent binding lives in `EnvironmentAgentBinder`.
 
 Sources: `Proto/GymConnector.proto`, `Proto/State.proto`, `Proto/Definitions.proto`, `Proto/StateUpdates.proto`, `Training/README.md`, `Training/Grpc/GrpcTrainingServer.cs`, `Training/Grpc/GymServiceImpl.cs`, `TrainingSession.cs`, `TrainingWire.cs`, `Resources/python/schola/gym/env.py`.
 
@@ -838,19 +876,19 @@ Both loops share `IAgent.Observe` / `IAgent.Act`. Only the environment/training 
 
 | Concern | Training (US3 + US4) | Inference (US5) |
 | --- | --- | --- |
-| Entry | `GrpcTrainingServer` / `TrainingSession` or direct `ScholaEnvironment` | `PolicyRunner` |
+| Entry | `GrpcTrainingServer` / `TrainingSession` or direct `IScholaEnvironment` | `PolicyRunner` |
 | Action source | Python trainer via gRPC `GymService` | `SentisPolicy.Think` |
 | Reward / terminated / truncated | Yes, via optional `IReward` / `IEpisodeStatus` | No |
-| Reset | `ScholaEnvironment.Reset`; autoreset in `TrainingSession` | No |
-| Agent identity | Unity-declared agent ids (`"SingleAgent"` for a lone agent with no id) | List index |
-| Multi-agent | Several agents in one `ScholaEnvironment` | Inference-only many agents, one policy |
+| Reset | `IScholaEnvironment.Reset`; autoreset in `TrainingSession` | No |
+| Agent identity | `"SingleAgent"` on single-agent path; multi-agent ids (blank → GameObject name) | List index |
+| Multi-agent | Several agents in one `MultiAgentEnvironment` | Inference-only many agents, one policy |
 | MultiBinary in training | Supported in `TrainingWire` + `ProtoTrainingMapper` | Not supported in `SentisPolicy` |
 
 ---
 
 ## 7. Unity vs Unreal
 
-**What to take away:** Unity has one environment contract that matches Unreal's type-erased `IScholaEnvironment`, splits reward/status into interfaces, keeps `IAgent` minimal, and hosts `GymService` in-process like Unreal's `URPCGymConnector`.
+**What to take away:** Unity mirrors Unreal's view/adapter split at the component level while training speaks one type-erased `IScholaEnvironment`. Reward/status stay on optional interfaces; `IAgent` stays minimal; `GymService` is hosted in-process like Unreal's `URPCGymConnector`.
 
 ```mermaid
 classDiagram
@@ -872,8 +910,14 @@ classDiagram
   class UnityIScholaEnvironment {
     +Step(map) map~string AgentState~
   }
-  class UnityScholaEnvironment {
-    one or many agents by id
+  class UnitySingleView {
+    SingleAgentEnvironment
+  }
+  class UnitySingleAdapter {
+    SingleAgentAdapter key SingleAgent
+  }
+  class UnityMultiView {
+    MultiAgentEnvironment by id
   }
   class TrainingSession {
     finished-agent rule
@@ -912,20 +956,24 @@ classDiagram
   UnrealISingleAgent ..|> UnrealIScholaEnvironment : adapter key SingleAgent
   UnrealIMultiAgent ..|> UnrealIScholaEnvironment
   URPCGymConnector ..> UnrealIScholaEnvironment : TArray of envs
-  UnityScholaEnvironment ..|> UnityIScholaEnvironment : lone agent key SingleAgent
+  UnitySingleView --> UnitySingleAdapter
+  UnitySingleAdapter ..|> UnityIScholaEnvironment
+  UnityMultiView ..|> UnityIScholaEnvironment
   GrpcTrainingServer --> TrainingBatchSession
   TrainingBatchSession "1" *-- "1..*" TrainingSession
   TrainingSession ..> UnityIScholaEnvironment
   GrpcTrainingServer --> LaunchableScript : Run Script On Play
-  UnityScholaEnvironment ..> UnityIReward : per agent
-  UnityScholaEnvironment ..> UnityIEpisodeStatus : per agent
+  UnitySingleAdapter ..> UnityIReward : per agent
+  UnityMultiView ..> UnityIReward : per agent
+  UnitySingleAdapter ..> UnityIEpisodeStatus : per agent
+  UnityMultiView ..> UnityIEpisodeStatus : per agent
 ```
 
 Differences that matter for Unity training:
 
 - Unreal `IAgent` also has `Define`, `GetStatus`, `SetStatus`. Unity `IAgent` is Observe/Act only; `ScholaAgent.Define` is concrete.
 - Unreal environments fill `FAgentState.Reward` / `bTerminated` / `bTruncated` inside `Step`. They have no `IReward` / `IEpisodeStatus`.
-- Unity `IScholaEnvironment` matches Unreal's type-erased `IScholaEnvironment`, with maps keyed by agent id and reward and episode flags filled per agent inside `Step`. Unreal needs separate single- and multi-agent interfaces for Blueprints, but Unity does not, so one `ScholaEnvironment` covers both.
+- Unity `IScholaEnvironment` matches Unreal's type-erased `IScholaEnvironment`, with maps keyed by agent id and reward and episode flags filled per agent inside `Step`. Unity again exposes separate user-facing single- and multi-agent components (like Unreal's Blueprint-facing split), resolved through `SingleAgentAdapter` or direct `MultiAgentEnvironment` on the training path.
 - Unreal keeps the finished-agent rule inside `TScholaEnvironment::Step`. Unity keeps it in `TrainingSession`, so the environment only moves the agents it is given actions for.
 - Both engines host `GymService` in-process: Unreal via `URPCGymConnector` / `UCommunicationManager`, Unity via `GrpcTrainingServer` / `GymServiceImpl`. Same RPCs, default port 8000, `-ScholaPort=` override and Python `GrpcProtocol` client. Both engines serve several environments; Unity assigns ids by the ordered Environments list.
 - Unreal **Run Script On Play** on `URPCGymConnector` ↔ Unity on `GrpcTrainingServer`: both can launch the trainer on Play and stop it when the session ends.
@@ -949,7 +997,11 @@ Sources: `Source/Schola/Public/Agent/AgentInterface.h`, `Source/ScholaTraining/P
 | `Space` / `BoxSpace` / `DictSpace` / `DiscreteSpace` | US1–US2 | implemented | No `Contains` / bound enforcement on Runtime types |
 | `MultiBinarySpace` | US1–US4 | implemented | `Shape` = Gymnasium `MultiBinary(n)`; node kind `multi_binary` |
 | `IScholaEnvironment` | US3 | implemented | Matches Unreal `IScholaEnvironment`; maps keyed by agent id; steps only the agents it is given actions for |
-| `ScholaEnvironment` | US3 | implemented | One or many `ScholaAgent`s by id; finds agents under its GameObject when the list is empty; validates every action before any agent acts; `Seed` / `SetOptions` no-ops |
+| `ScholaEnvironmentComponent` | US3 | implemented | Abstract view; `AsTrainingEnvironment()` resolves training glue |
+| `SingleAgentEnvironment` | US3 | implemented | User-facing single agent; **Schola/Single Agent Environment**; `SetAgent` |
+| `SingleAgentAdapter` | US3 | implemented | Wraps single view; always keys `SingleAgent`; used by training servers |
+| `MultiAgentEnvironment` | US3 | implemented | User-facing multi-agent; dictionary API; blank id → GameObject name; auto-collect children when list empty |
+| `EnvironmentAgentBinder` | US3 | implemented | Shared reward/status lookup and validation for both paths |
 | `IReward` | US3 | placeholder | No Runtime class; test fakes; sample `TrainingDemoTask` |
 | `IEpisodeStatus` | US3 | placeholder | Independent terminated / truncated; sample `TrainingDemoTask` |
 | `AgentState` / `InitialAgentState` | US3 | implemented | Hand-written proto mirrors; no agent-id field |

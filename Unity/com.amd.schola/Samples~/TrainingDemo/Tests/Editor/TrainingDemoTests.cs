@@ -1,4 +1,6 @@
 // Copyright (c) 2026 Advanced Micro Devices, Inc. All Rights Reserved.
+using System.IO;
+using System.Linq;
 using AMD.Schola.Samples.TrainingDemo.Editor;
 using AMD.Schola.Training;
 using NUnit.Framework;
@@ -20,12 +22,49 @@ namespace AMD.Schola.Samples.TrainingDemo.Tests
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
         }
 
+        [TestCase("ScholaTrainingDemo", 10000, "ckpt/unity_ppo")]
+        [TestCase("ScholaDangerZoneTraining", 100000, "ckpt/danger_zone")]
+        public void ShippedTrainingScene_HasTrainingScriptDefaults(
+            string sceneName,
+            int timesteps,
+            string checkpointPath
+        )
+        {
+            var path = $"{DangerZoneSceneBuilder.SamplePath()}/Scenes/{sceneName}.unity";
+            EditorSceneManager.OpenScene(path);
+            var server = Object.FindFirstObjectByType<GrpcTrainingServer>();
+            Assert.That(server, Is.Not.Null);
+
+            using var serializedServer = new SerializedObject(server);
+            var settings = server.ScriptSettings.BuiltinSettings;
+            Assert.That(serializedServer.FindProperty("m_Port").intValue, Is.EqualTo(8000));
+            Assert.That(settings.Timesteps, Is.EqualTo(timesteps));
+            Assert.That(settings.CheckpointPath, Is.EqualTo(checkpointPath));
+            Assert.That(settings.ExportFinalModelToOnnx, Is.True);
+
+            // Unity can supply defaults on load even when the scene omits the fields.
+            var sceneLines = File.ReadAllLines(path);
+            foreach (
+                var field in new[]
+                {
+                    "  m_ScriptSettings:",
+                    "  m_RunScriptOnPlay: 0",
+                    "  m_Environments: []",
+                }
+            )
+                Assert.That(
+                    sceneLines.Contains(field),
+                    Is.True,
+                    $"Missing '{field.Trim()}' in {sceneName}."
+                );
+        }
+
         [UnityEngine.TestTools.UnityTest]
         public System.Collections.IEnumerator ShippedInferenceScene_RunsWithoutPythonAndReachesTarget()
         {
             var script = AssetDatabase.FindAssets("TrainingDemoSceneBuilder t:MonoScript")[0];
-            var sample = System.IO.Path.GetDirectoryName(
-                System.IO.Path.GetDirectoryName(AssetDatabase.GUIDToAssetPath(script))
+            var sample = Path.GetDirectoryName(
+                Path.GetDirectoryName(AssetDatabase.GUIDToAssetPath(script))
             );
             EditorSceneManager.OpenScene(sample + "/Scenes/ScholaInferenceDemo.unity");
             yield return new UnityEngine.TestTools.EnterPlayMode();

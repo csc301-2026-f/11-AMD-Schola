@@ -33,5 +33,11 @@ namespace AMD.Schola
         {
             return m_Adapter ??= new SingleAgentAdapter(this);
         }
+
+        void OnValidate()
+        {
+            m_Adapter?.Invalidate();
+            WarnIfConflictingEnvironmentView();
+        }
     }
 }

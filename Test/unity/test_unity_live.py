@@ -151,8 +151,9 @@ def test_real_unity_multi_agent_other_reset_modes(mode):
     protocol.start()
     try:
         protocol.send_startup_msg(mode)
-        ids, _, _, spaces = protocol.get_definition()
+        ids, agent_types, _, spaces = protocol.get_definition()
         assert set(ids[0]) == {"agent_0", "agent_1"}
+        assert agent_types == [{"agent_0": "", "agent_1": ""}]
         protocol.send_reset_msg()
         action = {
             0: {

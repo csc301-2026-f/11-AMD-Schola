@@ -153,6 +153,7 @@ namespace AMD.Schola.Training
                     new TrainingAgentDefinition
                     {
                         id = pair.Key,
+                        agentType = pair.Value.AgentType ?? "",
                         observationSpace = TrainingWire.EncodeSpace(pair.Value.ObservationSpace),
                         actionSpace = TrainingWire.EncodeSpace(pair.Value.ActionSpace),
                     }

@@ -27,6 +27,11 @@ namespace AMD.Schola
             [Tooltip("Leave blank to use the agent's GameObject name.")]
             public string Id;
             public ScholaAgent Agent;
+
+            [Tooltip(
+                "Optional RLlib policy group for agents with matching spaces. Leave blank to use the agent ID as the policy ID."
+            )]
+            public string AgentType = "";
         }
 
         [SerializeField, Tooltip("Leave empty to use every ScholaAgent under this GameObject.")]
@@ -37,24 +42,42 @@ namespace AMD.Schola
         EnvironmentAgentBinder Binder => m_Binder ??= new EnvironmentAgentBinder(this);
 
         /// <summary>Registers <paramref name="agent"/> under <paramref name="id"/>.</summary>
-        public void AddAgent(string id, ScholaAgent agent)
+        public void AddAgent(string id, ScholaAgent agent) => AddAgent(id, agent, "");
+
+        /// <summary>Registers an agent with an optional RLlib policy group.</summary>
+        public void AddAgent(string id, ScholaAgent agent, string agentType)
         {
             if (agent == null)
             {
                 throw new ArgumentNullException(nameof(agent));
             }
 
-            EnsureAgentList().Add(new AgentSlot { Id = id, Agent = agent });
+            EnsureAgentList()
+                .Add(
+                    new AgentSlot
+                    {
+                        Id = id,
+                        Agent = agent,
+                        AgentType = agentType ?? "",
+                    }
+                );
             Binder.Invalidate();
         }
 
-        /// <summary>Replaces or inserts the agent for <paramref name="id"/>.</summary>
+        /// <summary>Replaces or inserts an agent, retaining the policy group of an existing slot.</summary>
         /// <remarks>
         /// Matches an explicit slot id, or a blank/whitespace slot whose agent's
         /// GameObject name equals <paramref name="id"/> (the same resolution
         /// <see cref="Initialize"/> uses for wire keys).
         /// </remarks>
-        public void SetAgent(string id, ScholaAgent agent)
+        public void SetAgent(string id, ScholaAgent agent) => SetAgentCore(id, agent, null);
+
+        /// <summary>Replaces or inserts an agent and sets its RLlib policy group.</summary>
+        /// <remarks>Pass a blank or null type to clear the group.</remarks>
+        public void SetAgent(string id, ScholaAgent agent, string agentType) =>
+            SetAgentCore(id, agent, agentType ?? "");
+
+        void SetAgentCore(string id, ScholaAgent agent, string agentType)
         {
             if (agent == null)
             {
@@ -62,20 +85,27 @@ namespace AMD.Schola
             }
 
             var agents = EnsureAgentList();
-            for (var i = 0; i < agents.Count; i++)
+            foreach (var slot in agents)
             {
-                if (!SlotMatchesId(agents[i], id))
+                if (!SlotMatchesId(slot, id))
                 {
                     continue;
                 }
 
-                // Keep a blank stored id blank so Inspector UX stays unchanged.
-                agents[i] = new AgentSlot { Id = agents[i].Id, Agent = agent };
+                slot.Agent = agent;
+                slot.AgentType = agentType ?? slot.AgentType;
                 Binder.Invalidate();
                 return;
             }
 
-            agents.Add(new AgentSlot { Id = id, Agent = agent });
+            agents.Add(
+                new AgentSlot
+                {
+                    Id = id,
+                    Agent = agent,
+                    AgentType = agentType ?? "",
+                }
+            );
             Binder.Invalidate();
         }
 
@@ -166,19 +196,19 @@ namespace AMD.Schola
             return m_Agents ??= new List<AgentSlot>();
         }
 
-        List<KeyValuePair<string, ScholaAgent>> SnapshotSlots()
+        List<AgentSlotBinding> SnapshotSlots()
         {
             var agents = EnsureAgentList();
-            var slots = new List<KeyValuePair<string, ScholaAgent>>(agents.Count);
+            var slots = new List<AgentSlotBinding>(agents.Count);
             foreach (var slot in agents)
             {
                 if (slot == null)
                 {
-                    slots.Add(new KeyValuePair<string, ScholaAgent>(null, null));
+                    slots.Add(default);
                     continue;
                 }
 
-                slots.Add(new KeyValuePair<string, ScholaAgent>(slot.Id, slot.Agent));
+                slots.Add(new AgentSlotBinding(slot.Id, slot.Agent, slot.AgentType));
             }
 
             return slots;

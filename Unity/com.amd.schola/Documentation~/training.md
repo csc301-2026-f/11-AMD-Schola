@@ -254,6 +254,9 @@ rejects null or duplicate entries. Existing single-environment overloads remain.
    connected to Unity's port with
    `GrpcProtocol("127.0.0.1", 8000, credential_mode="insecure")`. RLlib keeps
    true multi-agent dicts and stops sending actions for finished agents.
+   To share an RLlib policy, give slots with identical observation and action
+   spaces the same **Agent Type** in the Multi Agent Environment Inspector.
+   A blank **Agent Type** uses the agent ID as its policy ID.
 
 ## Verification
 

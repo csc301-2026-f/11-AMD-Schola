@@ -44,6 +44,7 @@ namespace AMD.Schola.Training
     public sealed class TrainingAgentDefinition
     {
         public string id;
+        public string agentType;
         public TrainingNode[] observationSpace;
         public TrainingNode[] actionSpace;
     }

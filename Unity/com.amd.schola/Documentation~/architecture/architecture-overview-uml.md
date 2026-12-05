@@ -80,6 +80,8 @@ classDiagram
   }
   class IAgent {
     <<interface>>
+    +Define() Space
+    +DefineActionSpace() Space
     +Observe() Point
     +Act(Point)
   }
@@ -288,7 +290,7 @@ sequenceDiagram
 Short comparison for partner discussions (no full Unreal UML here):
 
 1. **Environments** — Authors pick **Single Agent Environment** (box API, `SetAgent`) or **Multi Agent Environment** (dictionary API). Training resolves views through `AsTrainingEnvironment()`: `SingleAgentAdapter` implements `IScholaEnvironment` with a fixed `"SingleAgent"` key; `MultiAgentEnvironment` implements `IScholaEnvironment` directly. This mirrors Unreal's view/adapter split. `GrpcTrainingServer` serializes `ScholaEnvironmentComponent` and resolves before stepping. The finished-agent rule that Unreal keeps in `TScholaEnvironment::Step` lives in `TrainingSession`.
-2. **Agent surface** — Unreal `IAgent` includes `Define` / status; Unity `IAgent` is Observe/Act only (`Define` is concrete on `ScholaAgent`).
+2. **Agent surface** — Both `IAgent`s include `Define`. Unreal's also has status; Unity's is `Define` / `DefineActionSpace` / `Observe` / `Act` only.
 3. **Reward / done** — Unreal fills reward and flags inside env `Step`; Unity splits them into optional `IReward` / `IEpisodeStatus` (no Runtime framework class; samples implement them).
 4. **Connector** — Both engines host `GymService` in-process: Unreal through `URPCGymConnector`, Unity through `GrpcTrainingServer`. Same RPCs, default port 8000, `-ScholaPort=` override and Python client. Both serve multiple environments on one connection; Unity uses the ordered Environments list for ids.
 5. **Run Script On Play** — Same idea on both sides (`URPCGymConnector` ↔ `GrpcTrainingServer` + `LaunchableScript`): launch the trainer on Play, stop when the session ends.

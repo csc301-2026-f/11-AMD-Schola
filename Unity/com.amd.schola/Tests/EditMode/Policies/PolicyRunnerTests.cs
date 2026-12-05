@@ -125,6 +125,7 @@ namespace AMD.Schola.Tests.Policies
             m_Runner.Model = LoadModel(CartPolePath);
 
             LogAssert.Expect(LogType.Error, new Regex("Model has no input named"));
+            LogAssert.Expect(LogType.Error, new Regex("Policy could not be initialised"));
             Assert.That(m_Runner.StartRunning(), Is.False);
             Assert.That(m_Runner.IsRunning, Is.False);
         }
@@ -158,12 +159,6 @@ namespace AMD.Schola.Tests.Policies
             var policy = new SentisPolicy(LoadModel(ReachTargetPath));
             try
             {
-                var definition = new InteractionDefinition(
-                    m_Agent.Define(),
-                    m_Agent.DefineActionSpace()
-                );
-                Assert.That(policy.Init(definition), Is.True);
-
                 var stepper = new SimpleStepper();
                 Assert.That(stepper.Init(new List<IAgent> { m_Agent }, policy), Is.True);
 

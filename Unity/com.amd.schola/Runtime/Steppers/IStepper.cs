@@ -11,10 +11,11 @@ namespace AMD.Schola
     public interface IStepper
     {
         /// <summary>
-        /// Prepares the stepper to drive the given agents with the given policy.
-        /// The policy must already be initialised by the caller.
+        /// Prepares the stepper to drive the given agents with the given policy, and
+        /// initialises the policy with the agents' observation and action spaces.
         /// </summary>
-        /// <returns>False if there are no agents, an agent is null, or the policy is null.</returns>
+        /// <returns>False if there are no agents, an agent is null, the policy is null,
+        /// or the policy cannot be initialised for these agents.</returns>
         bool Init(IReadOnlyList<IAgent> agents, IPolicy policy);
 
         /// <summary>

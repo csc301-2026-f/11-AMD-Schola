@@ -3,13 +3,20 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Sockets;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using System.Threading;
+using System.Threading.Tasks;
 using AMD.Schola.Training;
 using Grpc.Core;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.TestTools;
 
 namespace AMD.Schola.Tests.Training
 {
@@ -81,6 +88,357 @@ namespace AMD.Schola.Tests.Training
                 {
                     // Ignore shutdown races after StopServer.
                 }
+            }
+        }
+
+        static object RequestQueue(GrpcTrainingServer server)
+        {
+            var field = typeof(GrpcTrainingServer).GetField(
+                "m_Requests",
+                BindingFlags.Instance | BindingFlags.NonPublic
+            );
+            return field.GetValue(server);
+        }
+
+        static int QueuedRequests(GrpcTrainingServer server) =>
+            ((System.Collections.ICollection)RequestQueue(server)).Count;
+
+        [TestCase(1)]
+        [TestCase(8)]
+        public void StopServer_CancelsQueuedRpcsPromptlyAndAllowsSamePortRestart(int count)
+        {
+            AssumeNativeGrpcLoads();
+            var go = new GameObject("GrpcPendingShutdown");
+            var server = go.AddComponent<GrpcTrainingServer>();
+            Channel channel = null;
+            var calls = new List<AsyncUnaryCall<global::Schola.GymConnectorStartResponse>>();
+            try
+            {
+                var environment = new RecordingEnvironment(1, 1);
+                server.StartServer(environment, 0);
+                var port = server.BoundPort;
+                channel = new Channel("127.0.0.1", port, ChannelCredentials.Insecure);
+                var client = new global::Schola.GymService.GymServiceClient(channel);
+                for (var i = 0; i < count; i++)
+                    calls.Add(
+                        client.StartGymConnectorAsync(
+                            new global::Schola.GymConnectorStartRequest(),
+                            deadline: DateTime.UtcNow.AddSeconds(10)
+                        )
+                    );
+
+                // Wait for real network handlers to enqueue, without pumping Unity work.
+                Assert.That(
+                    SpinWait.SpinUntil(() => QueuedRequests(server) == count, 5000),
+                    Is.True,
+                    "RPCs did not reach Unity's request queue."
+                );
+                var replies = ((System.Collections.IEnumerable)RequestQueue(server))
+                    .Cast<object>()
+                    .Select(pending =>
+                        (
+                            (TaskCompletionSource<object>)
+                                pending.GetType().GetField("Reply").GetValue(pending)
+                        ).Task
+                    )
+                    .ToArray();
+                var timer = Stopwatch.StartNew();
+                server.StopServer();
+                timer.Stop();
+                Assert.That(
+                    timer.Elapsed,
+                    Is.LessThan(TimeSpan.FromMilliseconds(900)),
+                    "Stopping queued RPCs should not wait for the old one-second shutdown timeout."
+                );
+                Assert.That(server.IsRunning, Is.False);
+                Assert.That(server.BoundPort, Is.Zero);
+                Assert.That(QueuedRequests(server), Is.Zero);
+                Assert.That(server.LastConnectionError, Is.Null);
+                foreach (var reply in replies)
+                {
+                    Assert.That(reply.IsFaulted, Is.True);
+                    var error = Assert.Throws<RpcException>(() => reply.GetAwaiter().GetResult());
+                    Assert.That(error.StatusCode, Is.EqualTo(StatusCode.Cancelled));
+                }
+                foreach (var call in calls)
+                {
+                    Assert.That(
+                        SpinWait.SpinUntil(() => call.ResponseAsync.IsCompleted, 5000),
+                        Is.True
+                    );
+                    var error = Assert.Throws<RpcException>(() =>
+                        call.ResponseAsync.GetAwaiter().GetResult()
+                    );
+                    // The pending reply is Cancelled above. Native forced shutdown can
+                    // close the transport before that status reaches the remote client.
+                    Assert.That(
+                        error.StatusCode,
+                        Is.EqualTo(StatusCode.Cancelled).Or.EqualTo(StatusCode.Unavailable)
+                    );
+                }
+
+                server.StartServer(environment, port);
+                Assert.That(server.BoundPort, Is.EqualTo(port));
+                Exchange(
+                    server,
+                    connection =>
+                        connection.StartGymConnectorAsync(
+                            new global::Schola.GymConnectorStartRequest()
+                        )
+                );
+                server.StopServer();
+                server.StopServer(); // Unity can call both OnDisable and OnDestroy.
+                Assert.That(server.LastConnectionError, Is.Null);
+            }
+            finally
+            {
+                foreach (var call in calls)
+                    call.Dispose();
+                server.StopServer();
+                channel?.ShutdownAsync().GetAwaiter().GetResult();
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
+        public void StopServer_ForceClosesAnOutstandingHandlerAndReleasesItsPort()
+        {
+            AssumeNativeGrpcLoads();
+            var go = new GameObject("GrpcForcedShutdown");
+            var server = go.AddComponent<GrpcTrainingServer>();
+            var entered = new ManualResetEventSlim();
+            var release = new TaskCompletionSource<byte[]>(
+                TaskCreationOptions.RunContinuationsAsynchronously
+            );
+            Channel channel = null;
+            AsyncUnaryCall<byte[]> call = null;
+            try
+            {
+                var marshaller = Marshallers.Create<byte[]>(value => value, value => value);
+                var method = new Method<byte[], byte[]>(
+                    MethodType.Unary,
+                    "ShutdownTest",
+                    "Wait",
+                    marshaller,
+                    marshaller
+                );
+                var service = ServerServiceDefinition
+                    .CreateBuilder()
+                    .AddMethod(
+                        method,
+                        async (byte[] request, ServerCallContext context) =>
+                        {
+                            entered.Set();
+                            return await release.Task.ConfigureAwait(false);
+                        }
+                    )
+                    .Build();
+                var transport = new Server
+                {
+                    Services = { service },
+                    Ports = { new ServerPort("127.0.0.1", 0, ServerCredentials.Insecure) },
+                };
+                SetSerializedField(server, "m_GrpcServer", transport);
+                transport.Start();
+                var port = transport.Ports.Single().BoundPort;
+                channel = new Channel("127.0.0.1", port, ChannelCredentials.Insecure);
+                call = new DefaultCallInvoker(channel).AsyncUnaryCall(
+                    method,
+                    null,
+                    new CallOptions(deadline: DateTime.UtcNow.AddSeconds(10)),
+                    Array.Empty<byte>()
+                );
+                Assert.That(entered.Wait(5000), Is.True, "The outstanding handler did not start.");
+                Assert.That(QueuedRequests(server), Is.Zero);
+
+                // This deliberately uncooperative network handler cannot finish merely
+                // by draining Unity's queue. A graceful-only shutdown waits a full second.
+                var timer = Stopwatch.StartNew();
+                server.StopServer();
+                timer.Stop();
+                Assert.That(timer.Elapsed, Is.LessThan(TimeSpan.FromMilliseconds(900)));
+                Assert.That(transport.ShutdownTask.IsCompleted, Is.True);
+                Assert.That(server.LastConnectionError, Is.Null);
+                Assert.That(
+                    SpinWait.SpinUntil(() => call.ResponseAsync.IsCompleted, 5000),
+                    Is.True
+                );
+                Assert.Throws<RpcException>(() => call.ResponseAsync.GetAwaiter().GetResult());
+
+                server.StartServer(new RecordingEnvironment(1, 1), port);
+                Exchange(
+                    server,
+                    connection =>
+                        connection.StartGymConnectorAsync(
+                            new global::Schola.GymConnectorStartRequest()
+                        )
+                );
+                Assert.That(server.BoundPort, Is.EqualTo(port));
+            }
+            finally
+            {
+                release.TrySetResult(Array.Empty<byte>());
+                call?.Dispose();
+                server.StopServer();
+                channel?.ShutdownAsync().GetAwaiter().GetResult();
+                entered.Dispose();
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
+        public void StoppedServer_RejectsLateCallbacksInsteadOfQueuingThem()
+        {
+            var go = new GameObject("GrpcStoppedCallback");
+            var server = go.AddComponent<GrpcTrainingServer>();
+            try
+            {
+                server.StopServer();
+                var executed = false;
+                Func<int> work = () =>
+                {
+                    executed = true;
+                    return 1;
+                };
+                var method = typeof(GrpcTrainingServer)
+                    .GetMethod("RunOnMainThread", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .MakeGenericMethod(typeof(int));
+                var response = (Task<int>)method.Invoke(server, new object[] { null, work });
+                Assert.That(response.IsCompleted, Is.True);
+                var error = Assert.Throws<RpcException>(() => response.GetAwaiter().GetResult());
+                Assert.That(error.StatusCode, Is.EqualTo(StatusCode.Cancelled));
+                Assert.That(QueuedRequests(server), Is.Zero);
+                server.PumpRequests();
+                Assert.That(executed, Is.False);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void CancelledWork_ReturnsRpcCancelledRatherThanAnAggregateException(
+            bool cancelReply
+        )
+        {
+            AssumeNativeGrpcLoads();
+            var go = new GameObject("GrpcCancelledWork");
+            var server = go.AddComponent<GrpcTrainingServer>();
+            try
+            {
+                server.StartServer(new RecordingEnvironment(1, 1), 0);
+                var executed = false;
+                Func<int> work = () =>
+                {
+                    executed = true;
+                    throw new OperationCanceledException("Cancelled environment work.");
+                };
+                var method = typeof(GrpcTrainingServer)
+                    .GetMethod("RunOnMainThread", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .MakeGenericMethod(typeof(int));
+                var response = (Task<int>)method.Invoke(server, new object[] { null, work });
+                if (cancelReply)
+                {
+                    var pending = ((System.Collections.IEnumerable)RequestQueue(server))
+                        .Cast<object>()
+                        .Single();
+                    var reply =
+                        (TaskCompletionSource<object>)
+                            pending.GetType().GetField("Reply").GetValue(pending);
+                    reply.TrySetCanceled();
+                }
+                else
+                    server.PumpRequests();
+
+                Assert.That(SpinWait.SpinUntil(() => response.IsCompleted, 5000), Is.True);
+                Assert.That(
+                    response.IsFaulted,
+                    Is.True,
+                    "Cancellation should be a gRPC error, not a cancelled response task."
+                );
+                var error = Assert.Throws<RpcException>(() => response.GetAwaiter().GetResult());
+                Assert.That(error.StatusCode, Is.EqualTo(StatusCode.Cancelled));
+                Assert.That(executed, Is.EqualTo(!cancelReply));
+            }
+            finally
+            {
+                server.StopServer();
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [TestCase(1)]
+        [TestCase(3)]
+        public void StartServer_OccupiedPortCleansUpAndAllowsRetry(int attempts)
+        {
+            AssumeNativeGrpcLoads();
+            var go = new GameObject("GrpcOccupiedPort");
+            var server = go.AddComponent<GrpcTrainingServer>();
+            var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Server.ExclusiveAddressUse = true;
+            try
+            {
+                listener.Start();
+                var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+                var environment = new RecordingEnvironment(1, 1);
+                for (var attempt = 0; attempt < attempts; attempt++)
+                {
+                    LogAssert.Expect(
+                        LogType.Error,
+                        new Regex($"GrpcTrainingServer: Could not start on 127\\.0\\.0\\.1:{port}:")
+                    );
+                    Assert.Throws<IOException>(() => server.StartServer(environment, port));
+                    Assert.That(server.IsRunning, Is.False);
+                    Assert.That(server.BoundPort, Is.Zero);
+                    Assert.That(server.LastConnectionError, Does.Contain($"127.0.0.1:{port}"));
+                    Assert.That(server.RegisteredEnvironments, Is.Empty);
+                    Assert.That(
+                        typeof(GrpcTrainingServer)
+                            .GetField(
+                                "m_GrpcServer",
+                                BindingFlags.Instance | BindingFlags.NonPublic
+                            )
+                            .GetValue(server),
+                        Is.Null
+                    );
+                    Assert.That(
+                        typeof(GrpcTrainingServer)
+                            .GetField("m_Session", BindingFlags.Instance | BindingFlags.NonPublic)
+                            .GetValue(server),
+                        Is.Null
+                    );
+                    Assert.That(QueuedRequests(server), Is.Zero);
+                }
+                // The failed server must neither steal nor close someone else's socket.
+                Assert.That(listener.Server.IsBound, Is.True);
+                listener.Stop();
+                server.StartServer(environment, port);
+                Assert.That(server.IsRunning, Is.True);
+                Assert.That(server.BoundPort, Is.EqualTo(port));
+                Assert.That(server.LastConnectionError, Is.Null);
+                Exchange(
+                    server,
+                    connection =>
+                        connection.StartGymConnectorAsync(
+                            new global::Schola.GymConnectorStartRequest()
+                        )
+                );
+                var definition = Exchange(
+                    server,
+                    connection =>
+                        connection.RequestTrainingDefinitionAsync(
+                            new global::Schola.TrainingDefinitionRequest()
+                        )
+                );
+                Assert.That(definition.EnvironmentDefinitions, Has.Count.EqualTo(1));
+            }
+            finally
+            {
+                listener.Stop();
+                server.StopServer();
+                UnityEngine.Object.DestroyImmediate(go);
             }
         }
 

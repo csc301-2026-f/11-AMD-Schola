@@ -203,7 +203,13 @@ generated into `Training/Generated/`. `GymServiceImpl` maps each RPC onto
   trainer owns an endpoint at a time. If Unity does not process a request within
   the component's **Request Timeout Seconds**, the RPC fails with
   `DEADLINE_EXCEEDED`; start/reset to resume. Stopping Play Mode shuts the server
-  down and releases queued work. No gRPC thread reads or mutates Unity scene
+  down after completing queued requests with `CANCELLED` errors. The pinned
+  Grpc.Core runtime uses a single forced shutdown call; repeated stop calls are
+  safe, and an unfinished shutdown prevents a premature restart. A trainer may
+  see `UNAVAILABLE` if the connection closes before its cancellation status arrives.
+  If a listening port is already occupied, startup logs the address and cause,
+  records `LastConnectionError`, and cleans up the failed server. Release the
+  port or choose another **Port**, then retry. No gRPC thread reads or mutates Unity scene
   state.
 
 ## Multiple environments on one connection

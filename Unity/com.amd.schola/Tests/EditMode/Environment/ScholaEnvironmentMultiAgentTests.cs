@@ -67,6 +67,32 @@ namespace AMD.Schola.Tests.Environment
         }
 
         [Test]
+        public void AddAgent_AssignsOptionalPolicyGroup()
+        {
+            m_Environment.ClearAgents();
+            m_Environment.AddAgent(AgentAId, m_AgentA, " Tagger ");
+            m_Environment.AddAgent(AgentBId, m_AgentB);
+
+            var definitions = m_Environment.Initialize();
+            Assert.That(definitions[AgentAId].AgentType, Is.EqualTo("Tagger"));
+            Assert.That(definitions[AgentBId].AgentType, Is.Empty);
+        }
+
+        [Test]
+        public void SetAgent_CanInsertUpdateAndClearPolicyGroup()
+        {
+            m_Environment.ClearAgents();
+            m_Environment.SetAgent(AgentAId, m_AgentA, "Tagger");
+            Assert.That(m_Environment.Initialize()[AgentAId].AgentType, Is.EqualTo("Tagger"));
+
+            m_Environment.SetAgent(AgentAId, m_AgentB, "Runner");
+            Assert.That(m_Environment.Initialize()[AgentAId].AgentType, Is.EqualTo("Runner"));
+
+            m_Environment.SetAgent(AgentAId, m_AgentA, null);
+            Assert.That(m_Environment.Initialize()[AgentAId].AgentType, Is.Empty);
+        }
+
+        [Test]
         public void Step_AppliesEachAgentActionAndKeepsRewardAndStatusIndependent()
         {
             m_Environment.Initialize();
@@ -352,16 +378,15 @@ namespace AMD.Schola.Tests.Environment
         [Test]
         public void SetAgent_BlankSlot_MatchesResolvedGameObjectNameAndReplaces()
         {
-            m_Environment.SetAgents(
-                new[] { new KeyValuePair<string, ScholaAgent>(null, m_AgentA) }
-            );
-
+            m_Environment.ClearAgents();
+            m_Environment.AddAgent(null, m_AgentA, "Tagger");
             m_Environment.SetAgent("AgentA", m_AgentB);
 
             var definitions = m_Environment.Initialize();
 
             Assert.That(definitions.Keys, Is.EquivalentTo(new[] { "AgentB" }));
             Assert.That(definitions.ContainsKey("AgentA"), Is.False);
+            Assert.That(definitions["AgentB"].AgentType, Is.EqualTo("Tagger"));
         }
 
         [Test]
@@ -372,6 +397,8 @@ namespace AMD.Schola.Tests.Environment
             var definitions = m_Environment.Initialize();
 
             Assert.That(definitions.Keys, Is.EquivalentTo(new[] { "AgentA", "AgentB" }));
+            Assert.That(definitions["AgentA"].AgentType, Is.Empty);
+            Assert.That(definitions["AgentB"].AgentType, Is.Empty);
         }
 
         [Test]

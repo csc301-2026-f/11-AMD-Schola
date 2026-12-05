@@ -104,15 +104,16 @@ namespace AMD.Schola.Tests.Training
                 Initializes++;
                 return new Dictionary<string, InteractionDefinition>
                 {
-                    [A] = Definition(1),
+                    [A] = Definition(1, "Tagger"),
                     [B] = Definition(2),
                 };
             }
 
-            static InteractionDefinition Definition(float bound) =>
+            static InteractionDefinition Definition(float bound, string agentType = "") =>
                 new InteractionDefinition(
                     new BoxSpace { Dimensions = { new BoxSpaceDimension() } },
-                    new BoxSpace { Dimensions = { new BoxSpaceDimension(-bound, bound) } }
+                    new BoxSpace { Dimensions = { new BoxSpaceDimension(-bound, bound) } },
+                    agentType
                 );
 
             public void Seed(int seed) { }
@@ -253,6 +254,7 @@ namespace AMD.Schola.Tests.Training
             Assert.That(definition.ok, Is.True, definition.error);
             Assert.That(definition.agents, Has.Length.EqualTo(1));
             Assert.That(definition.agents[0].id, Is.EqualTo(SingleAgent));
+            Assert.That(definition.agents[0].agentType, Is.Empty);
             Assert.That(definition.agents[0].actionSpace[0].dimensions[0].high, Is.EqualTo(1));
             var reset = session.Handle(Request("reset"));
             Assert.That(reset.states.Single().id, Is.EqualTo(SingleAgent));
@@ -742,6 +744,14 @@ namespace AMD.Schola.Tests.Training
             Assert.That(
                 definition.agents.All(agent => agent.observationSpace[0].kind == "box"),
                 Is.True
+            );
+            Assert.That(
+                definition.agents.Single(agent => agent.id == TeamEnvironment.A).agentType,
+                Is.EqualTo("Tagger")
+            );
+            Assert.That(
+                definition.agents.Single(agent => agent.id == TeamEnvironment.B).agentType,
+                Is.Empty
             );
             Assert.That(step.ok, Is.True, step.error);
             Assert.That(State(step.states, TeamEnvironment.B).reward, Is.EqualTo(2));

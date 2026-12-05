@@ -6,6 +6,20 @@ using UnityEngine;
 
 namespace AMD.Schola
 {
+    internal readonly struct AgentSlotBinding
+    {
+        public readonly string Id;
+        public readonly ScholaAgent Agent;
+        public readonly string AgentType;
+
+        public AgentSlotBinding(string id, ScholaAgent agent, string agentType)
+        {
+            Id = id;
+            Agent = agent;
+            AgentType = agentType;
+        }
+    }
+
     /// <summary>
     /// Shared Initialize / Reset / Step body for single- and multi-agent environment views:
     /// bind validation, sensor and actuator init, pose snapshot/restore, and hook lookup.
@@ -45,7 +59,7 @@ namespace AMD.Schola
         /// definition per agent id. Later calls return the first definitions until
         /// <see cref="Invalidate"/> runs.
         /// </summary>
-        /// <param name="slots">Author-assigned id/agent pairs. May be empty when auto-collect is on.</param>
+        /// <param name="slots">Author-assigned agent slots. May be empty when auto-collect is on.</param>
         /// <param name="autoCollectWhenEmpty">
         /// When true and <paramref name="slots"/> is empty, collect every
         /// <see cref="ScholaAgent"/> under the host.
@@ -53,7 +67,7 @@ namespace AMD.Schola
         /// <param name="resolveBlankId">Maps a blank-id agent to its wire key.</param>
         /// <param name="ownerTypeName">Type name used in exception and warning text.</param>
         public IReadOnlyDictionary<string, InteractionDefinition> Initialize(
-            IReadOnlyList<KeyValuePair<string, ScholaAgent>> slots,
+            IReadOnlyList<AgentSlotBinding> slots,
             bool autoCollectWhenEmpty,
             Func<ScholaAgent, string> resolveBlankId,
             string ownerTypeName
@@ -69,7 +83,7 @@ namespace AMD.Schola
                 throw new ArgumentNullException(nameof(resolveBlankId));
             }
 
-            BindAgents(slots, autoCollectWhenEmpty, resolveBlankId, ownerTypeName);
+            var agentTypes = BindAgents(slots, autoCollectWhenEmpty, resolveBlankId, ownerTypeName);
 
             foreach (var agent in m_Bound.Values)
             {
@@ -97,7 +111,8 @@ namespace AMD.Schola
             {
                 definitions[pair.Key] = new InteractionDefinition(
                     pair.Value.Define(),
-                    pair.Value.DefineActionSpace()
+                    pair.Value.DefineActionSpace(),
+                    agentTypes[pair.Key]
                 );
             }
 
@@ -206,8 +221,8 @@ namespace AMD.Schola
             return states;
         }
 
-        void BindAgents(
-            IReadOnlyList<KeyValuePair<string, ScholaAgent>> slots,
+        Dictionary<string, string> BindAgents(
+            IReadOnlyList<AgentSlotBinding> slots,
             bool autoCollectWhenEmpty,
             Func<ScholaAgent, string> resolveBlankId,
             string ownerTypeName
@@ -219,10 +234,10 @@ namespace AMD.Schola
             var resolved = slots;
             if ((resolved == null || resolved.Count == 0) && autoCollectWhenEmpty)
             {
-                var collected = new List<KeyValuePair<string, ScholaAgent>>();
+                var collected = new List<AgentSlotBinding>();
                 foreach (var found in m_Host.GetComponentsInChildren<ScholaAgent>())
                 {
-                    collected.Add(new KeyValuePair<string, ScholaAgent>(null, found));
+                    collected.Add(new AgentSlotBinding(null, found, ""));
                 }
 
                 resolved = collected;
@@ -236,26 +251,25 @@ namespace AMD.Schola
                 );
             }
 
+            var agentTypes = new Dictionary<string, string>(StringComparer.Ordinal);
             var seenAgents = new HashSet<ScholaAgent>();
             foreach (var slot in resolved)
             {
-                if (slot.Value == null)
+                if (slot.Agent == null)
                 {
                     throw new InvalidOperationException(
                         $"{ownerTypeName} on '{m_Host.name}' has an empty agent slot."
                     );
                 }
 
-                if (!seenAgents.Add(slot.Value))
+                if (!seenAgents.Add(slot.Agent))
                 {
                     throw new InvalidOperationException(
-                        $"{ownerTypeName} agent '{slot.Value.name}' is registered more than once."
+                        $"{ownerTypeName} agent '{slot.Agent.name}' is registered more than once."
                     );
                 }
 
-                var id = string.IsNullOrWhiteSpace(slot.Key)
-                    ? resolveBlankId(slot.Value)
-                    : slot.Key;
+                var id = string.IsNullOrWhiteSpace(slot.Id) ? resolveBlankId(slot.Agent) : slot.Id;
                 if (m_Bound.ContainsKey(id))
                 {
                     throw new InvalidOperationException(
@@ -264,7 +278,8 @@ namespace AMD.Schola
                     );
                 }
 
-                m_Bound.Add(id, slot.Value);
+                m_Bound.Add(id, slot.Agent);
+                agentTypes.Add(id, slot.AgentType?.Trim() ?? "");
             }
 
             if (
@@ -283,6 +298,8 @@ namespace AMD.Schola
                     m_Host
                 );
             }
+
+            return agentTypes;
         }
 
         void WarnAboutMissingHooks(string ownerTypeName)

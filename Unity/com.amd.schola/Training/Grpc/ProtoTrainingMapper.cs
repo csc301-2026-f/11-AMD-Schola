@@ -33,7 +33,7 @@ namespace AMD.Schola.Training
             {
                 environment.AgentDefinitions[agent.id] = new global::Schola.AgentDefinition
                 {
-                    AgentType = "",
+                    AgentType = agent.agentType?.Trim() ?? "",
                     ObsSpace = ToProtoSpace(agent.observationSpace),
                     ActionSpace = ToProtoSpace(agent.actionSpace),
                 };

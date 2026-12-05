@@ -258,5 +258,38 @@ namespace AMD.Schola.Tests.Training
             Assert.That(mappedAgents["agent_0"].AgentType, Is.Empty);
             Assert.That(mappedAgents["agent_1"].AgentType, Is.Empty);
         }
+
+        [TestCase(null, "")]
+        [TestCase("", "")]
+        [TestCase(" \t ", "")]
+        [TestCase(" Tagger ", "Tagger")]
+        [TestCase("Runner", "Runner")]
+        public void TrainingDefinition_NormalizesAndForwardsAgentType(
+            string agentType,
+            string expected
+        )
+        {
+            var discrete = new[]
+            {
+                new TrainingNode { kind = "discrete", high = 2 },
+            };
+            var definition = ProtoTrainingMapper.ToTrainingDefinition(
+                new[]
+                {
+                    new TrainingAgentDefinition
+                    {
+                        id = "agent",
+                        agentType = agentType,
+                        observationSpace = discrete,
+                        actionSpace = discrete,
+                    },
+                }
+            );
+
+            Assert.That(
+                definition.EnvironmentDefinitions[0].AgentDefinitions["agent"].AgentType,
+                Is.EqualTo(expected)
+            );
+        }
     }
 }

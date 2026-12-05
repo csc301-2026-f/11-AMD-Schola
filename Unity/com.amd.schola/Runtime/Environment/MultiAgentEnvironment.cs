@@ -49,6 +49,11 @@ namespace AMD.Schola
         }
 
         /// <summary>Replaces or inserts the agent for <paramref name="id"/>.</summary>
+        /// <remarks>
+        /// Matches an explicit slot id, or a blank/whitespace slot whose agent's
+        /// GameObject name equals <paramref name="id"/> (the same resolution
+        /// <see cref="Initialize"/> uses for wire keys).
+        /// </remarks>
         public void SetAgent(string id, ScholaAgent agent)
         {
             if (agent == null)
@@ -59,12 +64,15 @@ namespace AMD.Schola
             var agents = EnsureAgentList();
             for (var i = 0; i < agents.Count; i++)
             {
-                if (string.Equals(agents[i].Id, id, StringComparison.Ordinal))
+                if (!SlotMatchesId(agents[i], id))
                 {
-                    agents[i] = new AgentSlot { Id = id, Agent = agent };
-                    Binder.Invalidate();
-                    return;
+                    continue;
                 }
+
+                // Keep a blank stored id blank so Inspector UX stays unchanged.
+                agents[i] = new AgentSlot { Id = agents[i].Id, Agent = agent };
+                Binder.Invalidate();
+                return;
             }
 
             agents.Add(new AgentSlot { Id = id, Agent = agent });
@@ -89,17 +97,23 @@ namespace AMD.Schola
         }
 
         /// <summary>Removes the agent registered under <paramref name="id"/>.</summary>
+        /// <remarks>
+        /// Matches an explicit slot id, or a blank/whitespace slot whose agent's
+        /// GameObject name equals <paramref name="id"/>.
+        /// </remarks>
         public bool RemoveAgent(string id)
         {
             var agents = EnsureAgentList();
             for (var i = 0; i < agents.Count; i++)
             {
-                if (string.Equals(agents[i].Id, id, StringComparison.Ordinal))
+                if (!SlotMatchesId(agents[i], id))
                 {
-                    agents.RemoveAt(i);
-                    Binder.Invalidate();
-                    return true;
+                    continue;
                 }
+
+                agents.RemoveAt(i);
+                Binder.Invalidate();
+                return true;
             }
 
             return false;
@@ -114,6 +128,12 @@ namespace AMD.Schola
 
         /// <inheritdoc />
         public override IScholaEnvironment AsTrainingEnvironment() => this;
+
+        void OnValidate()
+        {
+            m_Binder?.Invalidate();
+            WarnIfConflictingEnvironmentView();
+        }
 
         /// <inheritdoc />
         public IReadOnlyDictionary<string, InteractionDefinition> Initialize()
@@ -162,6 +182,27 @@ namespace AMD.Schola
             }
 
             return slots;
+        }
+
+        /// <summary>
+        /// True when <paramref name="id"/> equals the slot's stored id, or the slot
+        /// id is blank and <paramref name="id"/> equals the agent's GameObject name.
+        /// </summary>
+        static bool SlotMatchesId(AgentSlot slot, string id)
+        {
+            if (slot == null)
+            {
+                return false;
+            }
+
+            if (string.Equals(slot.Id, id, StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            return string.IsNullOrWhiteSpace(slot.Id)
+                && slot.Agent != null
+                && string.Equals(slot.Agent.name, id, StringComparison.Ordinal);
         }
     }
 }

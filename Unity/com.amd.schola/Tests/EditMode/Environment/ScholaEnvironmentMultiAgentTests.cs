@@ -331,6 +331,40 @@ namespace AMD.Schola.Tests.Environment
         }
 
         [Test]
+        public void RemoveAgent_BlankSlot_MatchesResolvedGameObjectName()
+        {
+            m_Environment.SetAgents(
+                new[]
+                {
+                    new KeyValuePair<string, ScholaAgent>("", m_AgentA),
+                    new KeyValuePair<string, ScholaAgent>(" ", m_AgentB),
+                }
+            );
+
+            Assert.That(m_Environment.RemoveAgent("AgentA"), Is.True);
+            Assert.That(m_Environment.RemoveAgent("AgentA"), Is.False);
+
+            var definitions = m_Environment.Initialize();
+
+            Assert.That(definitions.Keys, Is.EquivalentTo(new[] { "AgentB" }));
+        }
+
+        [Test]
+        public void SetAgent_BlankSlot_MatchesResolvedGameObjectNameAndReplaces()
+        {
+            m_Environment.SetAgents(
+                new[] { new KeyValuePair<string, ScholaAgent>(null, m_AgentA) }
+            );
+
+            m_Environment.SetAgent("AgentA", m_AgentB);
+
+            var definitions = m_Environment.Initialize();
+
+            Assert.That(definitions.Keys, Is.EquivalentTo(new[] { "AgentB" }));
+            Assert.That(definitions.ContainsKey("AgentA"), Is.False);
+        }
+
+        [Test]
         public void Initialize_NoAgentsAssigned_UsesAgentsUnderTheEnvironment()
         {
             m_Environment.SetAgents(new KeyValuePair<string, ScholaAgent>[0]);

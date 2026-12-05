@@ -5,11 +5,13 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using System.Threading;
 using AMD.Schola.Training;
 using Grpc.Core;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.TestTools;
 
 namespace AMD.Schola.Tests.Training
 {
@@ -469,6 +471,38 @@ namespace AMD.Schola.Tests.Training
             try
             {
                 Assert.Throws<InvalidOperationException>(() => server.StartServer());
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
+        public void StartServer_BothEnvironmentViewsOnGameObject_Throws()
+        {
+            var go = new GameObject("GrpcBothViews");
+            var agent = AddTranslateAgent(go, "Agent", "position");
+            go.AddComponent<SingleAgentEnvironment>().SetAgent(agent);
+            LogAssert.Expect(
+                LogType.Error,
+                new Regex(
+                    $"{nameof(SingleAgentEnvironment)} and {nameof(MultiAgentEnvironment)} cannot both be"
+                )
+            );
+            go.AddComponent<MultiAgentEnvironment>()
+                .SetAgents(
+                    new[] { new KeyValuePair<string, ScholaAgent>("agent", agent) }
+                );
+            var server = go.AddComponent<GrpcTrainingServer>();
+            try
+            {
+                Assert.That(
+                    () => server.StartServer(),
+                    Throws.InvalidOperationException.With.Message.Contains(
+                        "more than one environment view"
+                    )
+                );
             }
             finally
             {

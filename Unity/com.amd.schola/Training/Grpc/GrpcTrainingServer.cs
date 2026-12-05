@@ -176,7 +176,16 @@ namespace AMD.Schola.Training
             else
             {
                 if (m_Environment == null)
-                    m_Environment = GetComponent<ScholaEnvironmentComponent>();
+                {
+                    var views = GetComponents<ScholaEnvironmentComponent>();
+                    if (views.Length > 1)
+                        throw new InvalidOperationException(
+                            "This GameObject has more than one environment view "
+                                + "(Single Agent Environment and Multi Agent Environment). "
+                                + "Remove one, or assign Environment / Environments explicitly."
+                        );
+                    m_Environment = views.Length == 1 ? views[0] : null;
+                }
                 if (m_Environment == null)
                     throw new InvalidOperationException(
                         "Assign a Single Agent Environment or Multi Agent Environment to the gRPC training server."

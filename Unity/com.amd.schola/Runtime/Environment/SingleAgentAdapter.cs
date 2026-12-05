@@ -25,8 +25,7 @@ namespace AMD.Schola
 
         public SingleAgentAdapter(SingleAgentEnvironment environment)
         {
-            m_Environment = environment
-                ?? throw new ArgumentNullException(nameof(environment));
+            m_Environment = environment ?? throw new ArgumentNullException(nameof(environment));
             m_Binder = new EnvironmentAgentBinder(environment);
         }
 

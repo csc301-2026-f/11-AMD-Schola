@@ -491,9 +491,7 @@ namespace AMD.Schola.Tests.Training
                 )
             );
             go.AddComponent<MultiAgentEnvironment>()
-                .SetAgents(
-                    new[] { new KeyValuePair<string, ScholaAgent>("agent", agent) }
-                );
+                .SetAgents(new[] { new KeyValuePair<string, ScholaAgent>("agent", agent) });
             var server = go.AddComponent<GrpcTrainingServer>();
             try
             {

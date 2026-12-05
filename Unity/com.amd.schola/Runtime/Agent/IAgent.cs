@@ -9,6 +9,16 @@ namespace AMD.Schola
     public interface IAgent
     {
         /// <summary>
+        /// The shape of what <see cref="Observe"/> returns. A stepper passes it to the policy on Init.
+        /// </summary>
+        Space Define();
+
+        /// <summary>
+        /// The shape of the action <see cref="Act"/> expects. A stepper passes it to the policy on Init.
+        /// </summary>
+        Space DefineActionSpace();
+
+        /// <summary>
         /// Collects what the agent currently sees. Typically a <see cref="DictPoint"/> keyed by
         /// sensor key, matching the observation space the policy was initialised with.
         /// </summary>

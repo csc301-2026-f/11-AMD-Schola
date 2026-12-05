@@ -253,13 +253,18 @@ namespace AMD.Schola.Training
                 m_GrpcServer.Ports.Add(
                     new ServerPort("127.0.0.1", port, ServerCredentials.Insecure)
                 );
-                m_GrpcServer.Start();
-                // Port 0 lets the OS pick. Never publish a failed/invalid binding.
-                var boundPort = m_GrpcServer.Ports.Single().BoundPort;
-                if (boundPort <= 0)
-                    throw new IOException("gRPC did not bind a valid listening port.");
-                BoundPort = boundPort;
-                m_Running = true;
+                // RPC callbacks use the same lock to check readiness and enqueue.
+                // Hold it until native startup and publication are both complete.
+                lock (m_RequestLock)
+                {
+                    m_GrpcServer.Start();
+                    // Port 0 lets the OS pick. Never publish a failed/invalid binding.
+                    var boundPort = m_GrpcServer.Ports.Single().BoundPort;
+                    if (boundPort <= 0)
+                        throw new IOException("gRPC did not bind a valid listening port.");
+                    BoundPort = boundPort;
+                    m_Running = true;
+                }
             }
             catch (Exception error)
             {

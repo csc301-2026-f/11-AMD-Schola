@@ -103,6 +103,96 @@ namespace AMD.Schola.Tests.Training
         static int QueuedRequests(GrpcTrainingServer server) =>
             ((System.Collections.ICollection)RequestQueue(server)).Count;
 
+        [Test]
+        public void StartServer_UsesAdmissionLockAndAcceptsAWaitingTrainer()
+        {
+            AssumeNativeGrpcLoads();
+            var go = new GameObject("GrpcStartupRace");
+            var server = go.AddComponent<GrpcTrainingServer>();
+            var ready = new ManualResetEventSlim();
+            Task gateHolder = null;
+            Channel channel = null;
+            AsyncUnaryCall<global::Schola.GymConnectorStartResponse> call = null;
+            try
+            {
+                int port;
+                var listener = new TcpListener(IPAddress.Loopback, 0);
+                listener.Start();
+                try
+                {
+                    port = ((IPEndPoint)listener.LocalEndpoint).Port;
+                }
+                finally
+                {
+                    listener.Stop();
+                }
+                channel = new Channel("127.0.0.1", port, ChannelCredentials.Insecure);
+                var client = new global::Schola.GymService.GymServiceClient(channel);
+                call = client.StartGymConnectorAsync(
+                    new global::Schola.GymConnectorStartRequest(),
+                    new CallOptions(deadline: DateTime.UtcNow.AddSeconds(15)).WithWaitForReady(true)
+                );
+                var gate = typeof(GrpcTrainingServer)
+                    .GetField("m_RequestLock", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .GetValue(server);
+                var transport = typeof(GrpcTrainingServer).GetField(
+                    "m_GrpcServer",
+                    BindingFlags.Instance | BindingFlags.NonPublic
+                );
+                gateHolder = Task.Run(() =>
+                {
+                    lock (gate)
+                    {
+                        ready.Set();
+                        Assert.That(
+                            SpinWait.SpinUntil(() => transport.GetValue(server) != null, 5000),
+                            Is.True,
+                            "Startup did not reach transport creation."
+                        );
+                        // Startup is still on Unity's main thread. Holding the admission
+                        // gate must keep native Start/readiness publication from completing.
+                        Assert.That(
+                            SpinWait.SpinUntil(() => server.IsRunning, 200),
+                            Is.False,
+                            "Startup bypassed the request-admission lock."
+                        );
+                        Assert.That(server.BoundPort, Is.Zero);
+                        Assert.That(call.ResponseAsync.IsCompleted, Is.False);
+                    }
+                });
+                Assert.That(ready.Wait(5000), Is.True);
+                server.StartServer(new RecordingEnvironment(1, 1), port);
+                gateHolder.GetAwaiter().GetResult();
+                var timer = Stopwatch.StartNew();
+                while (!call.ResponseAsync.IsCompleted && timer.Elapsed.TotalSeconds < 5)
+                {
+                    server.PumpRequests();
+                    Thread.Sleep(1);
+                }
+                Assert.That(call.ResponseAsync.IsCompleted, Is.True);
+                Assert.DoesNotThrow(() => call.ResponseAsync.GetAwaiter().GetResult());
+                Assert.That(server.IsRunning, Is.True);
+                Assert.That(server.BoundPort, Is.EqualTo(port));
+            }
+            finally
+            {
+                // Only the gate-holder reads managed lifecycle fields off-thread;
+                // server startup, environment work and shutdown stay on the main thread.
+                try
+                {
+                    gateHolder?.GetAwaiter().GetResult();
+                }
+                finally
+                {
+                    call?.Dispose();
+                    server.StopServer();
+                    channel?.ShutdownAsync().GetAwaiter().GetResult();
+                    ready.Dispose();
+                    UnityEngine.Object.DestroyImmediate(go);
+                }
+            }
+        }
+
         [TestCase(1)]
         [TestCase(8)]
         public void StopServer_CancelsQueuedRpcsPromptlyAndAllowsSamePortRestart(int count)

@@ -10,7 +10,7 @@ namespace AMD.Schola
     {
         /// <summary>
         /// Clears per-episode status state (step counters, latched flags). Called by
-        /// <see cref="ScholaEnvironment.Reset"/> after restoring snapshot poses and before
+        /// <see cref="IScholaEnvironment.Reset"/> after restoring snapshot poses and before
         /// collecting initial observations.
         /// </summary>
         void OnEpisodeReset();

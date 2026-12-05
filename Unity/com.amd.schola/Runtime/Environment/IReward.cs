@@ -9,7 +9,7 @@ namespace AMD.Schola
     public interface IReward
     {
         /// <summary>
-        /// Clears per-episode reward state. Called by <see cref="ScholaEnvironment.Reset"/>
+        /// Clears per-episode reward state. Called by <see cref="IScholaEnvironment.Reset"/>
         /// after restoring snapshot poses and before collecting initial observations.
         /// </summary>
         void OnEpisodeReset();

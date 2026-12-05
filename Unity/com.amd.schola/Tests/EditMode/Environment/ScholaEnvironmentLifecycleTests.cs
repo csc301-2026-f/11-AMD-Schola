@@ -52,9 +52,9 @@ namespace AMD.Schola.Tests.Environment
         [Test]
         public void SeedAndSetOptions_DoNotThrow()
         {
-            Assert.DoesNotThrow(() => m_Fixture.Environment.Seed(0));
+            Assert.DoesNotThrow(() => m_Fixture.TrainingEnvironment.Seed(0));
             Assert.DoesNotThrow(() =>
-                m_Fixture.Environment.SetOptions(new Dictionary<string, string>())
+                m_Fixture.TrainingEnvironment.SetOptions(new Dictionary<string, string>())
             );
         }
 

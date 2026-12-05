@@ -10,7 +10,7 @@ namespace AMD.Schola.Samples.TrainingDemo
     public sealed class DangerZoneInference : MonoBehaviour
     {
         [SerializeField]
-        ScholaEnvironment m_Environment;
+        SingleAgentEnvironment m_Environment;
 
         [SerializeField]
         ModelAsset m_Model;
@@ -28,11 +28,14 @@ namespace AMD.Schola.Samples.TrainingDemo
             set => m_Model = value;
         }
 
-        public void Configure(ScholaEnvironment environment, ModelAsset model)
+        public void Configure(SingleAgentEnvironment environment, ModelAsset model)
         {
             m_Environment = environment;
             m_Model = model;
         }
+
+        IScholaEnvironment TrainingEnvironment =>
+            m_Environment != null ? m_Environment.AsTrainingEnvironment() : null;
 
         void Start()
         {
@@ -44,7 +47,8 @@ namespace AMD.Schola.Samples.TrainingDemo
                 enabled = false;
                 return;
             }
-            var definition = m_Environment.Initialize().Single();
+            var training = TrainingEnvironment;
+            var definition = training.Initialize().Single();
             m_AgentId = definition.Key;
             m_Policy = new SentisPolicy(m_Model, BackendType.CPU);
             if (!m_Policy.Init(definition.Value))
@@ -54,16 +58,17 @@ namespace AMD.Schola.Samples.TrainingDemo
                 enabled = false;
                 return;
             }
-            m_Observations = m_Environment.Reset()[m_AgentId].Observations;
+            m_Observations = training.Reset()[m_AgentId].Observations;
         }
 
         void Update()
         {
             if (m_Policy == null || Time.time < m_NextStep)
                 return;
+            var training = TrainingEnvironment;
             if (m_ResetPending)
             {
-                m_Observations = m_Environment.Reset()[m_AgentId].Observations;
+                m_Observations = training.Reset()[m_AgentId].Observations;
                 m_ResetPending = false;
             }
             if (!m_Policy.Think(m_Observations, out var action))
@@ -71,7 +76,7 @@ namespace AMD.Schola.Samples.TrainingDemo
                 enabled = false;
                 return;
             }
-            var state = m_Environment.Step(new Dictionary<string, Point> { [m_AgentId] = action })[
+            var state = training.Step(new Dictionary<string, Point> { [m_AgentId] = action })[
                 m_AgentId
             ];
             m_Observations = state.Observations;

@@ -7,40 +7,11 @@ using UnityEngine;
 namespace AMD.Schola
 {
     /// <summary>
-    /// Training environment for one or more <see cref="ScholaAgent"/>s, each keyed by a
-    /// string id. Step applies actions and reports one <see cref="AgentState"/> per stepped
-    /// agent. Reset restores the initialize snapshot and returns one
-    /// <see cref="InitialAgentState"/> per agent.
+    /// Shared Initialize / Reset / Step body for single- and multi-agent environment views:
+    /// bind validation, sensor and actuator init, pose snapshot/restore, and hook lookup.
     /// </summary>
-    /// <remarks>
-    /// <para>
-    /// With no agents assigned, every active <see cref="ScholaAgent"/> under this GameObject
-    /// is used. An agent with a blank id is called <see cref="DefaultAgentId"/> when it is the
-    /// only agent, and takes its GameObject name otherwise.
-    /// </para>
-    /// <para>
-    /// Each agent's <see cref="IReward"/> and <see cref="IEpisodeStatus"/> are looked up on
-    /// the agent, then on its children (skipping nested agents). With exactly one agent, hooks
-    /// anywhere under this GameObject are used as a last resort. With several agents, give
-    /// each agent an explicit id, since adding a second agent changes a blank id from
-    /// <see cref="DefaultAgentId"/> to the GameObject name.
-    /// </para>
-    /// </remarks>
-    public sealed class ScholaEnvironment : MonoBehaviour, IScholaEnvironment
+    sealed class EnvironmentAgentBinder
     {
-        /// <summary>Id of a lone agent with no id set. Matches Unreal.</summary>
-        public const string DefaultAgentId = "SingleAgent";
-
-        [Serializable]
-        sealed class AgentSlot
-        {
-            [Tooltip(
-                "Leave blank to use \"SingleAgent\" for a lone agent, or the GameObject name."
-            )]
-            public string Id;
-            public ScholaAgent Agent;
-        }
-
         struct TransformSnapshot
         {
             public Transform Transform;
@@ -49,9 +20,7 @@ namespace AMD.Schola
             public Vector3 LocalScale;
         }
 
-        [SerializeField, Tooltip("Leave empty to use every ScholaAgent under this GameObject.")]
-        List<AgentSlot> m_Agents = new List<AgentSlot>();
-
+        readonly MonoBehaviour m_Host;
         readonly Dictionary<string, ScholaAgent> m_Bound = new Dictionary<string, ScholaAgent>(
             StringComparer.Ordinal
         );
@@ -59,47 +28,48 @@ namespace AMD.Schola
         Dictionary<string, InteractionDefinition> m_Definitions;
         bool m_Initialized;
 
-        /// <summary>Uses <paramref name="agent"/> as the only agent.</summary>
-        public void SetAgent(ScholaAgent agent)
+        public EnvironmentAgentBinder(MonoBehaviour host)
         {
-            SetAgents(new[] { new KeyValuePair<string, ScholaAgent>(null, agent) });
+            m_Host = host ?? throw new ArgumentNullException(nameof(host));
         }
 
-        /// <summary>Replaces the agent list. A null or blank id follows the default id rule.</summary>
-        public void SetAgents(IEnumerable<KeyValuePair<string, ScholaAgent>> agents)
+        public bool IsInitialized => m_Initialized;
+
+        public void Invalidate()
         {
-            if (agents == null)
-            {
-                throw new ArgumentNullException(nameof(agents));
-            }
-
-            m_Agents = new List<AgentSlot>();
-            foreach (var pair in agents)
-            {
-                m_Agents.Add(new AgentSlot { Id = pair.Key, Agent = pair.Value });
-            }
-
             m_Initialized = false;
         }
 
         /// <summary>
-        /// Binds the agents, inits their sensors and actuators, snapshots local poses of each
-        /// agent hierarchy and its actuator transforms, and returns one
-        /// <see cref="InteractionDefinition"/> per agent id.
+        /// Binds agents, inits sensors and actuators, snapshots poses, and returns one
+        /// definition per agent id. Later calls return the first definitions until
+        /// <see cref="Invalidate"/> runs.
         /// </summary>
-        /// <remarks>
-        /// Runs once. Later calls return the same definitions and keep the first pose snapshot,
-        /// so a reconnecting trainer cannot replace the reset baseline mid-episode. Call
-        /// <see cref="SetAgents"/> or <see cref="SetAgent"/> to bind the agents again.
-        /// </remarks>
-        public IReadOnlyDictionary<string, InteractionDefinition> Initialize()
+        /// <param name="slots">Author-assigned id/agent pairs. May be empty when auto-collect is on.</param>
+        /// <param name="autoCollectWhenEmpty">
+        /// When true and <paramref name="slots"/> is empty, collect every
+        /// <see cref="ScholaAgent"/> under the host.
+        /// </param>
+        /// <param name="resolveBlankId">Maps a blank-id agent to its wire key.</param>
+        /// <param name="ownerTypeName">Type name used in exception and warning text.</param>
+        public IReadOnlyDictionary<string, InteractionDefinition> Initialize(
+            IReadOnlyList<KeyValuePair<string, ScholaAgent>> slots,
+            bool autoCollectWhenEmpty,
+            Func<ScholaAgent, string> resolveBlankId,
+            string ownerTypeName
+        )
         {
             if (m_Initialized)
             {
                 return m_Definitions;
             }
 
-            BindAgents();
+            if (resolveBlankId == null)
+            {
+                throw new ArgumentNullException(nameof(resolveBlankId));
+            }
+
+            BindAgents(slots, autoCollectWhenEmpty, resolveBlankId, ownerTypeName);
 
             foreach (var agent in m_Bound.Values)
             {
@@ -131,7 +101,7 @@ namespace AMD.Schola
                 );
             }
 
-            WarnAboutMissingHooks();
+            WarnAboutMissingHooks(ownerTypeName);
             m_Definitions = definitions;
             m_Initialized = true;
             return definitions;
@@ -147,16 +117,6 @@ namespace AMD.Schola
             _ = options;
         }
 
-        /// <summary>
-        /// Restores the initialize snapshot, notifies each agent's episode hooks, and returns
-        /// one <see cref="InitialAgentState"/> per id. Does not auto-reset after a terminal
-        /// step; the caller must invoke this to start the next episode.
-        /// </summary>
-        /// <remarks>
-        /// Unity also invokes a method named <c>Reset</c> when the component is added in the
-        /// Editor. Before <see cref="Initialize"/> has run, this is a no-op that returns an
-        /// empty map.
-        /// </remarks>
         public IReadOnlyDictionary<string, InitialAgentState> Reset()
         {
             var initial = new Dictionary<string, InitialAgentState>();
@@ -186,13 +146,9 @@ namespace AMD.Schola
             return initial;
         }
 
-        /// <summary>
-        /// Applies each action, then reports each stepped agent's reward, episode flags, and a
-        /// fresh observation from the resulting scene. Every action is checked before any agent
-        /// acts, so one bad action leaves every agent unmoved.
-        /// </summary>
         public IReadOnlyDictionary<string, AgentState> Step(
-            IReadOnlyDictionary<string, Point> actions
+            IReadOnlyDictionary<string, Point> actions,
+            string ownerTypeName
         )
         {
             if (actions == null)
@@ -203,7 +159,7 @@ namespace AMD.Schola
             if (!m_Initialized)
             {
                 throw new InvalidOperationException(
-                    $"Call {nameof(Initialize)} before stepping {nameof(ScholaEnvironment)}."
+                    $"Call {nameof(Initialize)} before stepping {ownerTypeName}."
                 );
             }
 
@@ -250,83 +206,93 @@ namespace AMD.Schola
             return states;
         }
 
-        void BindAgents()
+        void BindAgents(
+            IReadOnlyList<KeyValuePair<string, ScholaAgent>> slots,
+            bool autoCollectWhenEmpty,
+            Func<ScholaAgent, string> resolveBlankId,
+            string ownerTypeName
+        )
         {
             m_Initialized = false;
             m_Bound.Clear();
 
-            var slots = m_Agents;
-            if (slots == null || slots.Count == 0)
+            var resolved = slots;
+            if ((resolved == null || resolved.Count == 0) && autoCollectWhenEmpty)
             {
-                slots = new List<AgentSlot>();
-                foreach (var found in GetComponentsInChildren<ScholaAgent>())
+                var collected = new List<KeyValuePair<string, ScholaAgent>>();
+                foreach (var found in m_Host.GetComponentsInChildren<ScholaAgent>())
                 {
-                    slots.Add(new AgentSlot { Agent = found });
+                    collected.Add(new KeyValuePair<string, ScholaAgent>(null, found));
                 }
+
+                resolved = collected;
             }
 
-            if (slots.Count == 0)
+            if (resolved == null || resolved.Count == 0)
             {
                 throw new InvalidOperationException(
-                    $"{nameof(ScholaEnvironment)} on '{name}' has no {nameof(ScholaAgent)}. "
-                        + "Assign one in the Agents list or add one under this GameObject."
+                    $"{ownerTypeName} on '{m_Host.name}' has no {nameof(ScholaAgent)}. "
+                        + "Assign one or add one under this GameObject."
                 );
             }
 
             var seenAgents = new HashSet<ScholaAgent>();
-            foreach (var slot in slots)
+            foreach (var slot in resolved)
             {
-                if (slot == null || slot.Agent == null)
+                if (slot.Value == null)
                 {
                     throw new InvalidOperationException(
-                        $"{nameof(ScholaEnvironment)} on '{name}' has an empty agent slot."
+                        $"{ownerTypeName} on '{m_Host.name}' has an empty agent slot."
                     );
                 }
 
-                if (!seenAgents.Add(slot.Agent))
+                if (!seenAgents.Add(slot.Value))
                 {
                     throw new InvalidOperationException(
-                        $"{nameof(ScholaEnvironment)} agent '{slot.Agent.name}' is registered more than once."
+                        $"{ownerTypeName} agent '{slot.Value.name}' is registered more than once."
                     );
                 }
 
-                var id = string.IsNullOrWhiteSpace(slot.Id)
-                    ? (slots.Count == 1 ? DefaultAgentId : slot.Agent.name)
-                    : slot.Id;
+                var id = string.IsNullOrWhiteSpace(slot.Key)
+                    ? resolveBlankId(slot.Value)
+                    : slot.Key;
                 if (m_Bound.ContainsKey(id))
                 {
                     throw new InvalidOperationException(
-                        $"{nameof(ScholaEnvironment)} on '{name}' has two agents with id '{id}'. "
-                            + "Give each agent a unique Id in the Agents list."
+                        $"{ownerTypeName} on '{m_Host.name}' has two agents with id '{id}'. "
+                            + "Give each agent a unique id."
                     );
                 }
 
-                m_Bound.Add(id, slot.Agent);
+                m_Bound.Add(id, slot.Value);
             }
 
             if (
                 m_Bound.Count > 1
-                && GetComponent<ScholaAgent>() == null
-                && (GetComponent<IReward>() != null || GetComponent<IEpisodeStatus>() != null)
+                && m_Host.GetComponent<ScholaAgent>() == null
+                && (
+                    m_Host.GetComponent<IReward>() != null
+                    || m_Host.GetComponent<IEpisodeStatus>() != null
+                )
             )
             {
                 Debug.LogWarning(
-                    $"{nameof(ScholaEnvironment)} on '{name}' has several agents, so reward and "
+                    $"{ownerTypeName} on '{m_Host.name}' has several agents, so reward and "
                         + "episode status components on its own GameObject are ignored. "
                         + "Put them on each agent instead.",
-                    this
+                    m_Host
                 );
             }
         }
 
-        void WarnAboutMissingHooks()
+        void WarnAboutMissingHooks(string ownerTypeName)
         {
             foreach (var pair in m_Bound)
             {
                 if (FindHook<IReward>(pair.Value) == null)
                 {
                     Debug.LogWarning(
-                        $"{nameof(ScholaEnvironment)} agent '{pair.Key}' has no {nameof(IReward)}, "
+                        $"{ownerTypeName} agent '{pair.Key}' has no {nameof(IReward)}, "
                             + "so its reward is always 0.",
                         pair.Value
                     );
@@ -335,7 +301,7 @@ namespace AMD.Schola
                 if (FindHook<IEpisodeStatus>(pair.Value) == null)
                 {
                     Debug.LogWarning(
-                        $"{nameof(ScholaEnvironment)} agent '{pair.Key}' has no "
+                        $"{ownerTypeName} agent '{pair.Key}' has no "
                             + $"{nameof(IEpisodeStatus)}, so its episodes never end on their own.",
                         pair.Value
                     );
@@ -348,7 +314,7 @@ namespace AMD.Schola
         {
             return agent.GetComponent<T>()
                 ?? FindHookInChildren<T>(agent.transform)
-                ?? (m_Bound.Count == 1 ? GetComponentInChildren<T>() : null);
+                ?? (m_Bound.Count == 1 ? m_Host.GetComponentInChildren<T>() : null);
         }
 
         /// <summary>

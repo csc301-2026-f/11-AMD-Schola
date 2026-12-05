@@ -11,9 +11,9 @@ namespace AMD.Schola.Tests.Training
 {
     public sealed class TrainingSessionTests
     {
-        const string SingleAgent = ScholaEnvironment.DefaultAgentId;
+        const string SingleAgent = SingleAgentAdapter.DefaultAgentId;
 
-        /// <summary>One agent, keyed by <see cref="ScholaEnvironment.DefaultAgentId"/>.</summary>
+        /// <summary>One agent, keyed by <see cref="SingleAgentAdapter.DefaultAgentId"/>.</summary>
         sealed class Environment : IScholaEnvironment
         {
             public int Initializes,
@@ -76,7 +76,7 @@ namespace AMD.Schola.Tests.Training
         }
 
         /// <summary>
-        /// Two agents with different action bounds. Like <see cref="ScholaEnvironment"/>, it
+        /// Two agents with different action bounds. Like <see cref="MultiAgentEnvironment"/>, it
         /// steps only the agents it is given actions for.
         /// </summary>
         sealed class TeamEnvironment : IScholaEnvironment
@@ -641,7 +641,7 @@ namespace AMD.Schola.Tests.Training
             {
                 var a = SceneAgent(root, "agentA", out var episodeA);
                 SceneAgent(root, "agentB", out _);
-                var session = new TrainingSession(root.AddComponent<ScholaEnvironment>());
+                var session = new TrainingSession(root.AddComponent<MultiAgentEnvironment>());
                 Assert.That(session.Handle(Request("start")).ok, Is.True);
                 Assert.That(session.Handle(Request("reset")).ok, Is.True);
 

@@ -46,10 +46,10 @@ namespace AMD.Schola.Samples.TrainingDemo.Editor
         }
 
         /// <summary>Build into an empty active scene. Used by menu commands and sample tests.</summary>
-        public static ScholaEnvironment Populate(bool inference)
+        public static SingleAgentEnvironment Populate(bool inference)
         {
             var root = new GameObject("Schola Danger Zone Environment");
-            var environment = root.AddComponent<ScholaEnvironment>();
+            var environment = root.AddComponent<SingleAgentEnvironment>();
             var agentObject = Primitive(
                 "Agent",
                 PrimitiveType.Cube,

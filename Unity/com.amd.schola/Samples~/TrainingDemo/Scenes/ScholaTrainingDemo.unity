@@ -315,12 +315,10 @@ MonoBehaviour:
   m_GameObject: {fileID: 333141129}
   m_Enabled: 1
   m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 422947cdbb414da0b391e33cd2160c82, type: 3}
+  m_Script: {fileID: 11500000, guid: c9b59e5f0acd41d0a5128fbd185b0404, type: 3}
   m_Name: 
-  m_EditorClassIdentifier: AMD.Schola.Runtime::AMD.Schola.ScholaEnvironment
-  m_Agents:
-  - Id: 
-    Agent: {fileID: 97181467}
+  m_EditorClassIdentifier: AMD.Schola.Runtime::AMD.Schola.SingleAgentEnvironment
+  m_Agent: {fileID: 97181467}
 --- !u!4 &333141133
 Transform:
   m_ObjectHideFlags: 0

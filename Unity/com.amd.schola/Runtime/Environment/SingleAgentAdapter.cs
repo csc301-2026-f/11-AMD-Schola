@@ -1,0 +1,72 @@
+// Copyright (c) 2026 Advanced Micro Devices, Inc. All Rights Reserved.
+
+using System;
+using System.Collections.Generic;
+
+namespace AMD.Schola
+{
+    /// <summary>
+    /// Training glue that wraps a <see cref="SingleAgentEnvironment"/> as a one-entry
+    /// <see cref="IScholaEnvironment"/> keyed by <see cref="DefaultAgentId"/>. Matches Unreal's
+    /// single-agent adapter, which always injects <c>"SingleAgent"</c>.
+    /// </summary>
+    /// <remarks>
+    /// Authors use <see cref="SingleAgentEnvironment"/>; servers and sessions keep this adapter
+    /// as the <see cref="IScholaEnvironment"/> they call. Prefer resolving once via
+    /// <see cref="SingleAgentEnvironment.AsTrainingEnvironment"/>.
+    /// </remarks>
+    public sealed class SingleAgentAdapter : IScholaEnvironment
+    {
+        /// <summary>Wire key for the lone agent. Matches Unreal.</summary>
+        public const string DefaultAgentId = "SingleAgent";
+
+        readonly SingleAgentEnvironment m_Environment;
+        readonly EnvironmentAgentBinder m_Binder;
+
+        public SingleAgentAdapter(SingleAgentEnvironment environment)
+        {
+            m_Environment = environment ?? throw new ArgumentNullException(nameof(environment));
+            m_Binder = new EnvironmentAgentBinder(environment);
+        }
+
+        internal void Invalidate() => m_Binder.Invalidate();
+
+        /// <inheritdoc />
+        public IReadOnlyDictionary<string, InteractionDefinition> Initialize()
+        {
+            if (m_Environment.Agent == null)
+            {
+                throw new InvalidOperationException(
+                    $"{nameof(SingleAgentEnvironment)} on '{m_Environment.name}' has no "
+                        + $"{nameof(ScholaAgent)}. Assign one with {nameof(SingleAgentEnvironment.SetAgent)} "
+                        + "or the Agent field."
+                );
+            }
+
+            return m_Binder.Initialize(
+                new[]
+                {
+                    new KeyValuePair<string, ScholaAgent>(DefaultAgentId, m_Environment.Agent),
+                },
+                autoCollectWhenEmpty: false,
+                resolveBlankId: _ => DefaultAgentId,
+                ownerTypeName: nameof(SingleAgentEnvironment)
+            );
+        }
+
+        /// <inheritdoc />
+        public void Seed(int seed) => m_Binder.Seed(seed);
+
+        /// <inheritdoc />
+        public void SetOptions(IReadOnlyDictionary<string, string> options) =>
+            m_Binder.SetOptions(options);
+
+        /// <inheritdoc />
+        public IReadOnlyDictionary<string, InitialAgentState> Reset() => m_Binder.Reset();
+
+        /// <inheritdoc />
+        public IReadOnlyDictionary<string, AgentState> Step(
+            IReadOnlyDictionary<string, Point> actions
+        ) => m_Binder.Step(actions, nameof(SingleAgentEnvironment));
+    }
+}

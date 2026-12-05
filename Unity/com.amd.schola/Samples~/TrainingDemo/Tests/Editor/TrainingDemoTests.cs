@@ -68,7 +68,10 @@ namespace AMD.Schola.Samples.TrainingDemo.Tests
                 var agent = Object.FindFirstObjectByType<ScholaAgent>();
                 Assert.That(agent.Sensors.Count, Is.EqualTo(2));
                 Assert.That(agent.Actuators.Count, Is.EqualTo(1));
-                Assert.That(agent.Actuators[0].MaxDisplacement, Is.EqualTo(0.1f));
+                Assert.That(
+                    ((TranslateActuator)agent.Actuators[0]).MaxDisplacement,
+                    Is.EqualTo(0.1f)
+                );
                 Assert.That(
                     Object.FindFirstObjectByType<GrpcTrainingServer>() != null,
                     Is.EqualTo(!inference)

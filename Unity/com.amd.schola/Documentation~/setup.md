@@ -81,7 +81,40 @@ Duplicate the appropriate scene before editing. Replace Agent's visual or wire y
 | Policy Runner | Inference scene only; agent list and matching ONNX model; CPU backend |
 
 
-Keep keys unique and preserve input/output shapes when reusing a model. Adding sensors, changing action dimensions, or changing the task requires a matching policy and usually retraining. The current agent lists accept PositionSensor and TranslateActuator specifically; arbitrary ISensor/IActuator implementations require extending those APIs.
+Keep keys unique and preserve input/output shapes when reusing a model. Adding sensors, changing action dimensions, or changing the task requires a matching policy and usually retraining.
+
+### Custom sensors and actuators
+
+The agent's Sensors and Actuators lists accept any MonoBehaviour that implements `ISensor` or `IActuator`, so you can add your own without changing `ScholaAgent`.
+
+- A sensor provides an `ObservationKey`, an observation `Space`, and a `Point` for each step.
+- An actuator provides an `ActionKey`, an action `Space`, `ValidateAction`, and `TakeAction`.
+- `ValidateAction` must throw `ArgumentException` for a bad payload and must not change the scene. The agent validates every actuator before any of them acts, so one bad payload moves nothing.
+
+```csharp
+using AMD.Schola;
+using UnityEngine;
+
+public sealed class HealthSensor : MonoBehaviour, ISensor
+{
+    [SerializeField] float m_Health = 100f;
+
+    public string ObservationKey => "health";
+
+    public void InitSensor() { }
+
+    public Space GetObservationSpace()
+    {
+        var space = new BoxSpace();
+        space.Dimensions.Add(new BoxSpaceDimension(0f, 100f));
+        return space;
+    }
+
+    public Point CollectObservations() => new BoxPoint { Values = { m_Health } };
+}
+```
+
+Drag the component into the agent's Sensors list. When you drop a GameObject that has several components, Unity picks the first one, so drag the component itself from its Inspector header. A component in the wrong list logs a warning in the Editor and throws when the agent runs.
 
 Only one controller may send actions to an agent. Disable the gRPC Training Server when using Policy Runner. Transform movement does not provide collision response or advance Rigidbody physics. Use a physics-aware stepper/actuator for physics tasks. Changing only the render mesh preserves the observation/action contract; changing units, bounds, coordinate conventions, rewards, or reset logic changes the learning problem.
 

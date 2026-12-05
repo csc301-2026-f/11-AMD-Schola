@@ -146,7 +146,7 @@ Sources: `Unity/com.amd.schola/Runtime/`, `Inference/`, `Training/`, `Training/R
 
 ### 2.1 Agent composition
 
-`ScholaAgent` implements `IAgent` and stores **concrete** `List<PositionSensor>` / `List<TranslateActuator>` (exposed as `IReadOnlyList`), not `ISensor` / `IActuator`. Adding a new sensor or actuator type requires a code change on the agent.
+`ScholaAgent` implements `IAgent` and composes any MonoBehaviour that implements `ISensor` / `IActuator`, exposed as `IReadOnlyList<ISensor>` / `IReadOnlyList<IActuator>`. A custom sensor or actuator needs no change to the agent. Unity cannot serialize interface fields, so the Inspector lists are `List<MonoBehaviour>`. A component that does not implement the list's interface logs a warning in the Editor and throws `InvalidOperationException` when the agent uses it. Empty or destroyed slots read as `null` and are skipped.
 
 ```mermaid
 classDiagram
@@ -154,32 +154,31 @@ classDiagram
 
   class ISensor {
     <<interface>>
+    +ObservationKey string
     +InitSensor()
     +GetObservationSpace() Space
     +CollectObservations() Point
   }
-  class PositionSensor {
-    +ObservationKey string
-  }
+  class PositionSensor
   class IActuator {
     <<interface>>
+    +ActionKey string
     +InitActuator()
     +GetActionSpace() Space
-    +TakeAction(Point)
-  }
-  class TranslateActuator {
-    +ActionKey string
     +ValidateAction(Point)
     +TakeAction(Point)
   }
+  class TranslateActuator
   class IAgent {
     <<interface>>
     +Observe() Point
     +Act(Point)
   }
   class ScholaAgent {
-    +Sensors IReadOnlyList~PositionSensor~
-    +Actuators IReadOnlyList~TranslateActuator~
+    +Sensors IReadOnlyList~ISensor~
+    +Actuators IReadOnlyList~IActuator~
+    +SetSensors(IEnumerable~ISensor~)
+    +SetActuators(IEnumerable~IActuator~)
     +Define() Space
     +DefineActionSpace() Space
     +Observe() Point
@@ -190,8 +189,8 @@ classDiagram
   PositionSensor ..|> ISensor
   TranslateActuator ..|> IActuator
   ScholaAgent ..|> IAgent
-  ScholaAgent "1" *-- "*" PositionSensor : Sensors
-  ScholaAgent "1" *-- "*" TranslateActuator : Actuators
+  ScholaAgent "1" o-- "*" ISensor : Sensors
+  ScholaAgent "1" o-- "*" IActuator : Actuators
   PositionSensor ..> BoxSpace : observation space
   PositionSensor ..> BoxPoint : observations
   TranslateActuator ..> BoxSpace : action space
@@ -262,11 +261,11 @@ classDiagram
 
 ### 2.3 Behavior and limits
 
-- `Define()` builds a `DictSpace` keyed by `PositionSensor.ObservationKey` (default `"position"`).
-- `Observe()` builds a matching `DictPoint` of 3-float world `BoxPoint`s.
-- `DefineActionSpace()` builds a `DictSpace` keyed by `TranslateActuator.ActionKey` (default `"translate"`). Duplicate keys warn and last-write-wins.
-- `ScholaAgent.ValidateAction(Point)` and `TranslateActuator.ValidateAction(Point)` check payload shape without moving. `ValidateAction` is on the concrete types, not on `IAgent` / `IActuator`.
-- `Act(Point)` calls `ValidateAction` first (requires a `DictPoint`, every actuator key present, each nested payload valid), then applies 3-float `BoxPoint` deltas via `TakeAction`. Wrong type or arity throws and leaves the scene unchanged.
+- `Define()` builds a `DictSpace` keyed by each sensor's `ISensor.ObservationKey` (`PositionSensor` defaults to `"position"`).
+- `Observe()` builds a matching `DictPoint` from each sensor's `CollectObservations`.
+- `DefineActionSpace()` builds a `DictSpace` keyed by each actuator's `IActuator.ActionKey` (`TranslateActuator` defaults to `"translate"`). Duplicate keys warn and last-write-wins.
+- `ScholaAgent.ValidateAction(Point)` and `IActuator.ValidateAction(Point)` check payload shape without moving. `ValidateAction` is on `IActuator` but not on `IAgent`.
+- `Act(Point)` calls `ValidateAction` first (requires a `DictPoint`, every actuator key present, and every actuator's `ValidateAction` to pass), then calls each actuator's `TakeAction`. A bad payload for any actuator throws and leaves the scene unchanged.
 - `MultiBinarySpace` / `MultiBinaryPoint` mirror Gymnasium `MultiBinary(n)` (`Shape`, `List<bool> Values`). They nest under Dict and round-trip through training (`shape: [n]`, `boolValues`). There is no dedicated MultiBinary sensor or actuator; default agents stay Box-only. `SentisPolicy` does not support MultiBinary.
 - Proto `MultiDiscrete` and `Text` remain unimplemented in Unity.
 - No `Space.Contains` / bound enforcement on Runtime types; training validation lives in `TrainingWire.Validate`.
@@ -986,12 +985,12 @@ Sources: `Source/Schola/Public/Agent/AgentInterface.h`, `Source/ScholaTraining/P
 
 | Type | Story | Status | Notes |
 | --- | --- | --- | --- |
-| `ISensor` | US1 | implemented | `InitSensor`, `GetObservationSpace`, `CollectObservations` |
+| `ISensor` | US1 | implemented | `ObservationKey`, `InitSensor`, `GetObservationSpace`, `CollectObservations` |
 | `PositionSensor` | US1 | implemented | 3-float world `BoxPoint`, key `"position"` |
-| `IActuator` | US2 | implemented | `InitActuator`, `GetActionSpace`, `TakeAction` |
+| `IActuator` | US2 | implemented | `ActionKey`, `InitActuator`, `GetActionSpace`, `ValidateAction`, `TakeAction` |
 | `TranslateActuator` | US2 | implemented | 3-float `BoxPoint` delta; `ValidateAction` then `TakeAction` |
 | `IAgent` | US1–US2 | implemented | Observe / Act only |
-| `ScholaAgent` | US1–US2 | implemented | Concrete sensor/actuator lists; `ValidateAction` before `Act` |
+| `ScholaAgent` | US1–US2 | implemented | Any `ISensor` / `IActuator` component; `ValidateAction` before `Act` |
 | `Point` / `BoxPoint` / `DictPoint` / `DiscretePoint` | US1–US2 | implemented | No MultiDiscrete or Text |
 | `MultiBinaryPoint` | US1–US4 | implemented | `List<bool> Values`; training via `TrainingWire` + `ProtoTrainingMapper`; no Sentis |
 | `Space` / `BoxSpace` / `DictSpace` / `DiscreteSpace` | US1–US2 | implemented | No `Contains` / bound enforcement on Runtime types |

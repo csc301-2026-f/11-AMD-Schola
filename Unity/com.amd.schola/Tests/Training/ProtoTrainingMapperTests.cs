@@ -54,8 +54,9 @@ namespace AMD.Schola.Tests.Training
                 ProtoTrainingMapper
                     .ToTrainingDefinition(response)
                     .EnvironmentDefinitions[0]
-                    .AgentDefinitions.ContainsKey("agent"),
-                Is.True
+                    .AgentDefinitions["agent"]
+                    .AgentType,
+                Is.Empty
             );
             var state = ProtoTrainingMapper.ToTrainingState(response);
             Assert.That(state.TrainingState.EnvironmentStates, Has.Count.EqualTo(1));
@@ -193,9 +194,69 @@ namespace AMD.Schola.Tests.Training
                 Is.True
             );
             var agent = definition.EnvironmentDefinitions[0].AgentDefinitions["agent_0"];
+            Assert.That(agent.AgentType, Is.Empty);
             Assert.That(agent.ObsSpace.BoxSpace, Is.Not.Null);
             Assert.That(agent.ActionSpace.DiscreteSpace, Is.Not.Null);
             Assert.That(agent.ActionSpace.DiscreteSpace.High, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void TrainingDefinition_MultiAgentDefaultsAgentTypeToEmpty()
+        {
+            var dimension = new TrainingDimension
+            {
+                hasLow = true,
+                low = -1,
+                hasHigh = true,
+                high = 1,
+            };
+            var scalarBox = new[]
+            {
+                new TrainingNode
+                {
+                    parent = -1,
+                    kind = "box",
+                    dimensions = new[] { dimension },
+                },
+            };
+            var vectorBox = new[]
+            {
+                new TrainingNode
+                {
+                    parent = -1,
+                    kind = "box",
+                    dimensions = new[] { dimension, dimension },
+                },
+            };
+            var agents = new[]
+            {
+                new TrainingAgentDefinition
+                {
+                    id = "agent_0",
+                    observationSpace = scalarBox,
+                    actionSpace = new[]
+                    {
+                        new TrainingNode
+                        {
+                            parent = -1,
+                            kind = "discrete",
+                            high = 2,
+                        },
+                    },
+                },
+                new TrainingAgentDefinition
+                {
+                    id = "agent_1",
+                    observationSpace = vectorBox,
+                    actionSpace = scalarBox,
+                },
+            };
+
+            var definition = ProtoTrainingMapper.ToTrainingDefinition(agents);
+            var mappedAgents = definition.EnvironmentDefinitions[0].AgentDefinitions;
+
+            Assert.That(mappedAgents["agent_0"].AgentType, Is.Empty);
+            Assert.That(mappedAgents["agent_1"].AgentType, Is.Empty);
         }
     }
 }

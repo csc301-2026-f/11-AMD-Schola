@@ -62,8 +62,8 @@ namespace AMD.Schola.Tests.Environment
             {
                 var environment = empty.AddComponent<SingleAgentEnvironment>();
 
-                Assert.Throws<InvalidOperationException>(
-                    () => environment.AsTrainingEnvironment().Initialize()
+                Assert.Throws<InvalidOperationException>(() =>
+                    environment.AsTrainingEnvironment().Initialize()
                 );
             }
             finally

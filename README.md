@@ -38,7 +38,7 @@ Jump to [About](#about-this-project) · [What's new in D4](#whats-new-in-d4) · 
 
 At D3 (tag `D3`) training worked for one agent at a time and had to be started from a terminal. Both limits are now gone.
 
-- **Several agents in one scene.** `ScholaEnvironment` runs any number of agents, each under its own id, and applies every agent's action before any agent observes ([#28](https://github.com/csc301-2026-f/11-AMD-Schola/pull/28)). `schola unity train` can train these scenes, and the Training Demo sample now includes a two-agent scene ([#32](https://github.com/csc301-2026-f/11-AMD-Schola/pull/32)).
+- **Several agents in one scene.** `MultiAgentEnvironment` runs any number of agents, each under its own id, and applies every agent's action before any agent observes ([#28](https://github.com/csc301-2026-f/11-AMD-Schola/pull/28)). Single-agent scenes use `SingleAgentEnvironment` instead (always wired as `SingleAgent`). `schola unity train` can train these scenes, and the Training Demo sample includes a two-agent scene builder ([#32](https://github.com/csc301-2026-f/11-AMD-Schola/pull/32)).
 - **Multiple environments on one training connection.** The gRPC Training Server accepts an ordered **Environments** list, routes one session per environment, and returns their states together. Environments can finish and auto-reset independently; each can contain one or several agents. Existing single-environment scenes still work. See the [training guide](Unity/com.amd.schola/Documentation~/training.md#multiple-environments-on-one-connection).
 - **Finished agents behave as they do in Unreal.** An agent that finishes early stops moving and keeps reporting its last state, the episode ends only when every agent is done, and an action sent to a finished agent brings it back. This holds in all three of Schola's reset modes ([#32](https://github.com/csc301-2026-f/11-AMD-Schola/pull/32)).
 - **Binary choices.** A new MultiBinary space carries on and off values as real booleans instead of zeros and ones in a Box ([#25](https://github.com/csc301-2026-f/11-AMD-Schola/pull/25)).
@@ -125,7 +125,7 @@ This is the main workflow. You train a cube to reach a ball, save what it learne
 
 ### 3. Train several agents at once
 
-1. Choose **Tools → Schola → Create Multi-Agent Training Demo Scene** and save the scene. It builds two cubes, each with its own ball, under one `ScholaEnvironment`.
+1. Choose **Tools → Schola → Create Multi-Agent Training Demo Scene** and save the scene. It builds two cubes, each with its own ball, under one `MultiAgentEnvironment`.
 2. Turn on **Run In Background**, set up the scene's **gRPC Training Server** exactly as in step 2 of flow 2, and press **Play**.
 
 Both cubes share one policy while they train. This works because they see and act in the same way and their episodes end on the same step. When agents differ, or finish at different times, train them with RLlib connected to Unity's gRPC port as described in the [training guide](Unity/com.amd.schola/Documentation~/training.md#multi-agent-training).
@@ -153,7 +153,7 @@ Everything is built around one loop that repeats while the game runs. Sensors **
 | --- | --- | --- | --- |
 | 1 | **Define what an agent sees** (US1) | Add a `ScholaAgent` and sensors such as `PositionSensor`. Observations are read fresh from the scene each time and keep a consistent format. | Done |
 | 2 | **Apply an agent's actions** (US2) | Add actuators such as `TranslateActuator`. Valid actions move the object, and invalid actions are rejected with a clear error. | Done |
-| 3 | **Control training episodes** (US3) | Use `ScholaEnvironment`, with one agent or several, to report rewards, episode endings (terminated or truncated) and resets, so that agents can learn from repeated attempts. | Done for one or many agents |
+| 3 | **Control training episodes** (US3) | Use `SingleAgentEnvironment` or `MultiAgentEnvironment` to report rewards, episode endings (terminated or truncated) and resets, so that agents can learn from repeated attempts. | Done for one or many agents |
 | 4 | **Train through Schola** (US4) | Tick **Run Script On Play** on the gRPC Training Server and press Play, and Unity starts Schola's Python trainer and saves the result as an ONNX model. Developers who prefer a terminal can run `schola unity train` instead. | Done for one or many agents with Transform-based movement |
 | 5 | **Run a trained policy** (US5) | Add a `PolicyRunner` component, or use `SentisPolicy` with `SimpleStepper` directly. A model whose names or sizes do not fit the agent is rejected with a clear message, and outputs past the action limits are clamped. | Done, both with the bundled models and with a model you train |
 | 6 | **Set up and try the package** (US6) | Follow the [setup guide](Unity/com.amd.schola/Documentation~/setup.md), open the ready-made scenes in the Training Demo sample, and adapt them to your own project. | Done, with reach-target and Danger Zone scenes for both training and inference |
@@ -171,7 +171,7 @@ flowchart LR
     subgraph Unity["Unity (C#)"]
         Sensors["Sensors"] --> Agent["ScholaAgent"]
         Agent --> Actuators["Actuators"]
-        Agent --> Env["ScholaEnvironment"]
+        Agent --> Env["SingleAgentEnvironment or<br/>MultiAgentEnvironment"]
         Hooks["Reward and episode-status<br/>components"] --> Env
         Env --> Session["TrainingSession per environment"]
         Session --> Batch["TrainingBatchSession"]
@@ -192,7 +192,7 @@ flowchart LR
 - **Training layer** in `Training/`. As in Unreal, Unity hosts Schola's gRPC `GymService` itself. `GrpcTrainingServer` receives each RPC on a gRPC thread and hands it to `TrainingBatchSession` and one `TrainingSession` per registered environment on Unity's main thread, and Python trainers connect with Schola's existing `GrpcProtocol`, the same client they use for Unreal.
 - **Inference layer** in `Inference/` and `Runtime/Steppers/`. `PolicyRunner` sets up a `SimpleStepper` that observes, asks `SentisPolicy` to run the ONNX model with Unity's Inference Engine, and acts, once every **Frames Per Step** frames (every frame by default).
 
-The interfaces (`IAgent`, `ISensor`, `IActuator`, `IScholaEnvironment`, `IPolicy` and `IStepper`) follow Unreal Schola's, so someone who knows the Unreal plugin will recognise each piece. One `ScholaEnvironment` component serves one agent or many, and every agent is keyed by an id. A lone agent with no id is called `SingleAgent`, just as in Unreal, so one training path serves both kinds of scene. Only `TrainingSession` decides what happens to an agent that finishes before the others, which keeps that rule in one place.
+The interfaces (`IAgent`, `ISensor`, `IActuator`, `IScholaEnvironment`, `IPolicy` and `IStepper`) follow Unreal Schola's, so someone who knows the Unreal plugin will recognise each piece. Authors pick `SingleAgentEnvironment` (one agent, always wired as `SingleAgent` through an adapter) or `MultiAgentEnvironment` (dictionary of id → agent; a blank id uses the GameObject name). Training hosts resolve either view to `IScholaEnvironment` via `AsTrainingEnvironment()`. Only `TrainingSession` decides what happens to an agent that finishes before the others, which keeps that rule in one place.
 
 **Tech stack.** The package is C# for Unity 6000.3 and uses Unity Inference Engine 2.6.1 for ONNX models and the Unity Test Framework for tests. The Python side runs on Python 3.10 to 3.12 with Schola's gRPC, protobuf, Gymnasium, Stable-Baselines3 and RLlib support. CI runs on GitHub Actions, with GameCI for the Unity tests.
 

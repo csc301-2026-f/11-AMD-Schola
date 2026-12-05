@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -19,23 +20,25 @@ namespace AMD.Schola.Training
     /// Default port is 8000. Pass <c>-ScholaPort=</c> on the Unity command line to override,
     /// matching Unreal. gRPC callbacks only enqueue work; environment ops run in
     /// <see cref="Update"/> / <see cref="PumpRequests"/> on the main thread.
-    /// Serves an ordered list of <see cref="ScholaEnvironment"/>s. With no list, uses the assigned environment or the one on this GameObject
-    /// when none is assigned. Native Grpc.Core plugins are Editor-only in v1.
+    /// Serves an ordered list of <see cref="ScholaEnvironmentComponent"/> views
+    /// (<see cref="SingleAgentEnvironment"/> or <see cref="MultiAgentEnvironment"/>). With no
+    /// list, uses the assigned environment or the one on this GameObject when none is assigned.
+    /// Native Grpc.Core plugins are Editor-only in v1.
     /// </remarks>
     [DisallowMultipleComponent]
     [AddComponentMenu("Schola/gRPC Training Server")]
     public sealed class GrpcTrainingServer : MonoBehaviour
     {
         [SerializeField]
-        ScholaEnvironment m_Environment;
+        ScholaEnvironmentComponent m_Environment;
 
         [
             SerializeField,
             Tooltip(
-                "Ordered environments on this connection. Leave empty to use Environment or the local ScholaEnvironment."
+                "Ordered environments on this connection. Leave empty to use Environment or the local Single/Multi Agent Environment."
             )
         ]
-        ScholaEnvironment[] m_Environments = Array.Empty<ScholaEnvironment>();
+        ScholaEnvironmentComponent[] m_Environments = Array.Empty<ScholaEnvironmentComponent>();
 
         IReadOnlyList<IScholaEnvironment> m_RegisteredEnvironments =
             Array.Empty<IScholaEnvironment>();
@@ -54,8 +57,10 @@ namespace AMD.Schola.Training
 
         LaunchableScript m_Script;
         Server m_GrpcServer;
+        Task m_ShutdownTask;
         TrainingBatchSession m_Session;
         readonly ConcurrentQueue<Pending> m_Requests = new ConcurrentQueue<Pending>();
+        readonly object m_RequestLock = new object();
         volatile bool m_Running;
         int m_TimeoutMilliseconds;
 
@@ -77,7 +82,7 @@ namespace AMD.Schola.Training
         public IReadOnlyList<IScholaEnvironment> RegisteredEnvironments => m_RegisteredEnvironments;
 
         /// <summary>Configure the Inspector list before starting the server.</summary>
-        public void SetEnvironments(IEnumerable<ScholaEnvironment> environments)
+        public void SetEnvironments(IEnumerable<ScholaEnvironmentComponent> environments)
         {
             if (m_Running)
                 throw new InvalidOperationException(
@@ -86,8 +91,31 @@ namespace AMD.Schola.Training
             if (environments == null)
                 throw new ArgumentNullException(nameof(environments));
             var snapshot = environments.ToArray();
-            ValidateEnvironments(snapshot);
+            ValidateEnvironments(ResolveTrainingEnvironments(snapshot));
             m_Environments = snapshot;
+        }
+
+        static IScholaEnvironment[] ResolveTrainingEnvironments(
+            IReadOnlyList<ScholaEnvironmentComponent> environments
+        )
+        {
+            if (environments == null || environments.Count == 0)
+                throw new ArgumentException(
+                    "Register at least one environment.",
+                    nameof(environments)
+                );
+            var resolved = new IScholaEnvironment[environments.Count];
+            for (var i = 0; i < environments.Count; i++)
+            {
+                var component = environments[i];
+                if (component == null)
+                    throw new ArgumentException(
+                        "Registered environments cannot be null.",
+                        nameof(environments)
+                    );
+                resolved[i] = component.AsTrainingEnvironment();
+            }
+            return resolved;
         }
 
         static IScholaEnvironment[] ValidateEnvironments(
@@ -143,16 +171,33 @@ namespace AMD.Schola.Training
             if (m_Running)
                 return;
             if (m_Environments != null && m_Environments.Length > 0)
-                StartServer(m_Environments, ResolvePort(m_Port), m_RequestTimeoutSeconds);
+                StartServer(
+                    ResolveTrainingEnvironments(m_Environments),
+                    ResolvePort(m_Port),
+                    m_RequestTimeoutSeconds
+                );
             else
             {
                 if (m_Environment == null)
-                    m_Environment = GetComponent<ScholaEnvironment>();
+                {
+                    var views = GetComponents<ScholaEnvironmentComponent>();
+                    if (views.Length > 1)
+                        throw new InvalidOperationException(
+                            "This GameObject has more than one environment view "
+                                + "(Single Agent Environment and Multi Agent Environment). "
+                                + "Remove one, or assign Environment / Environments explicitly."
+                        );
+                    m_Environment = views.Length == 1 ? views[0] : null;
+                }
                 if (m_Environment == null)
                     throw new InvalidOperationException(
-                        "Assign a ScholaEnvironment to the gRPC training server."
+                        "Assign a Single Agent Environment or Multi Agent Environment to the gRPC training server."
                     );
-                StartServer(m_Environment, ResolvePort(m_Port), m_RequestTimeoutSeconds);
+                StartServer(
+                    m_Environment.AsTrainingEnvironment(),
+                    ResolvePort(m_Port),
+                    m_RequestTimeoutSeconds
+                );
             }
 
             // Passing -ScholaDisableScript on the command line overrides the setting
@@ -192,6 +237,8 @@ namespace AMD.Schola.Training
         {
             if (m_Running)
                 return;
+            if (m_ShutdownTask != null && !m_ShutdownTask.IsCompleted)
+                throw new InvalidOperationException("The previous gRPC server is still stopping.");
             ValidateEndpoint(port, requestTimeoutSeconds);
             var snapshot = ValidateEnvironments(environments);
             m_RegisteredEnvironments = Array.AsReadOnly(snapshot);
@@ -232,19 +279,49 @@ namespace AMD.Schola.Training
 
         void Listen(TrainingBatchSession session, int port, int requestTimeoutSeconds)
         {
+            m_ShutdownTask = null;
             m_Session = session;
             m_TimeoutMilliseconds = requestTimeoutSeconds * 1000;
-            var service = new GymServiceImpl(this);
-            m_GrpcServer = new Server
-            {
-                Services = { global::Schola.GymService.BindService(service) },
-                Ports = { new ServerPort("127.0.0.1", port, ServerCredentials.Insecure) },
-            };
-            m_GrpcServer.Start();
-            // Port 0 lets the OS pick. The collection holds bound copies of the added ports.
-            BoundPort = m_GrpcServer.Ports.Single().BoundPort;
+            BoundPort = 0;
             LastConnectionError = null;
-            m_Running = true;
+            try
+            {
+                // Assign before configuring: even a partially configured server must
+                // remain available to StopServer if adding a service or port fails.
+                m_GrpcServer = new Server();
+                m_GrpcServer.Services.Add(
+                    global::Schola.GymService.BindService(new GymServiceImpl(this))
+                );
+                m_GrpcServer.Ports.Add(
+                    new ServerPort("127.0.0.1", port, ServerCredentials.Insecure)
+                );
+                // RPC callbacks use the same lock to check readiness and enqueue.
+                // Hold it until native startup and publication are both complete.
+                lock (m_RequestLock)
+                {
+                    m_GrpcServer.Start();
+                    // Port 0 lets the OS pick. Never publish a failed/invalid binding.
+                    var boundPort = m_GrpcServer.Ports.Single().BoundPort;
+                    if (boundPort <= 0)
+                        throw new IOException("gRPC did not bind a valid listening port.");
+                    BoundPort = boundPort;
+                    m_Running = true;
+                }
+            }
+            catch (Exception error)
+            {
+                StopServer();
+                var cleanupError = LastConnectionError;
+                m_Session = null;
+                m_RegisteredEnvironments = Array.Empty<IScholaEnvironment>();
+                LastConnectionError =
+                    $"{nameof(GrpcTrainingServer)}: Could not start on 127.0.0.1:{port}: {error.GetBaseException().Message}";
+                if (cleanupError != null)
+                    LastConnectionError += " Cleanup: " + cleanupError;
+                Debug.LogError(LastConnectionError, this);
+                // Preserve StartServer's existing exception contract for callers.
+                throw;
+            }
         }
 
         void Update() => PumpRequests();
@@ -265,10 +342,17 @@ namespace AMD.Schola.Training
             }
         }
 
-        internal Task<T> RunOnMainThread<T>(ServerCallContext context, Func<T> work)
+        internal async Task<T> RunOnMainThread<T>(ServerCallContext context, Func<T> work)
         {
             var pending = new Pending { Work = () => work() };
-            m_Requests.Enqueue(pending);
+            // Enqueue and shutdown must be mutually exclusive: a callback that arrives
+            // after the queue is drained must not wait for an Update that will never run.
+            lock (m_RequestLock)
+            {
+                if (!m_Running)
+                    throw StoppedException();
+                m_Requests.Enqueue(pending);
+            }
             var timeoutMs = m_TimeoutMilliseconds;
             if (context != null && context.Deadline != DateTime.MaxValue)
             {
@@ -276,24 +360,25 @@ namespace AMD.Schola.Training
                 if (remaining > 0)
                     timeoutMs = Math.Min(timeoutMs, remaining);
             }
-            return WaitFor(pending, timeoutMs)
-                .ContinueWith(
-                    task =>
-                    {
-                        if (task.IsFaulted)
-                            throw MapException(task.Exception?.GetBaseException());
-                        return (T)task.Result;
-                    },
-                    TaskScheduler.Default
-                );
+            try
+            {
+                return (T)await WaitFor(pending, timeoutMs).ConfigureAwait(false);
+            }
+            catch (Exception error)
+            {
+                // Await unwraps faulted tasks and exposes cancellation directly,
+                // instead of accessing Result on a cancelled continuation task.
+                throw MapException(error);
+            }
         }
 
         static async Task<object> WaitFor(Pending pending, int timeoutMs)
         {
             var completed = await Task.WhenAny(
-                pending.Reply.Task,
-                Task.Delay(Math.Max(1, timeoutMs))
-            );
+                    pending.Reply.Task,
+                    Task.Delay(Math.Max(1, timeoutMs))
+                )
+                .ConfigureAwait(false);
             if (completed != pending.Reply.Task)
             {
                 Interlocked.CompareExchange(ref pending.State, 2, 0);
@@ -301,13 +386,17 @@ namespace AMD.Schola.Training
                     new Status(StatusCode.DeadlineExceeded, "Unity did not process the request.")
                 );
             }
-            return await pending.Reply.Task;
+            return await pending.Reply.Task.ConfigureAwait(false);
         }
 
         static Exception MapException(Exception error)
         {
             if (error is RpcException)
                 return error;
+            if (error is OperationCanceledException)
+                return new RpcException(
+                    new Status(StatusCode.Cancelled, "Unity training request cancelled.")
+                );
             if (error is ArgumentException || error is InvalidOperationException)
                 return new RpcException(new Status(StatusCode.InvalidArgument, error.Message));
             return new RpcException(
@@ -317,25 +406,45 @@ namespace AMD.Schola.Training
 
         public void StopServer()
         {
+            lock (m_RequestLock)
+            {
+                m_Running = false;
+                while (m_Requests.TryDequeue(out var pending))
+                {
+                    Interlocked.CompareExchange(ref pending.State, 2, 0);
+                    pending.Reply.TrySetException(StoppedException());
+                }
+            }
             m_Script?.KillScript();
             m_Script = null;
-            m_Running = false;
             try
             {
-                m_GrpcServer?.ShutdownAsync().Wait(1000);
+                if (m_GrpcServer != null)
+                {
+                    // Grpc.Core 2.46.6 rejects KillAsync after ShutdownAsync has begun.
+                    // Cancel queued work first, then use its supported forced shutdown
+                    // directly so remaining network calls cannot hold the port open.
+                    m_ShutdownTask ??= m_GrpcServer.KillAsync();
+                    if (!m_ShutdownTask.Wait(1000))
+                        LastConnectionError = "Timed out stopping the gRPC training server.";
+                }
             }
             catch (Exception error)
             {
-                LastConnectionError = error.Message;
+                LastConnectionError = error.GetBaseException().Message;
             }
-            m_GrpcServer = null;
-            while (m_Requests.TryDequeue(out var pending))
+            // Keep an unfinished shutdown observable and prevent a premature restart.
+            // OnDisable/OnDestroy may call this again; reuse the same shutdown task.
+            if (m_ShutdownTask == null || m_ShutdownTask.IsCompleted)
             {
-                Interlocked.CompareExchange(ref pending.State, 2, 0);
-                pending.Reply.TrySetCanceled();
+                m_GrpcServer = null;
+                m_ShutdownTask = null;
             }
             BoundPort = 0;
         }
+
+        static RpcException StoppedException() =>
+            new RpcException(new Status(StatusCode.Cancelled, "Unity training server stopped."));
 
         void OnDisable() => StopServer();
 

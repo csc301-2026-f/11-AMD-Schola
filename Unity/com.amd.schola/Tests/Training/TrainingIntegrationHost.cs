@@ -93,7 +93,7 @@ namespace AMD.Schola.Tests.Training
                 environments[i] =
                     agentCount > 1
                         ? CreateMultiAgent(environmentRoot, agentCount)
-                        : CreateSingleAgent(environmentRoot);
+                        : CreateSingleAgent(environmentRoot).AsTrainingEnvironment();
             }
             server.StartServer(environments, port);
             s_Server = server;
@@ -110,7 +110,7 @@ namespace AMD.Schola.Tests.Training
             return Math.Max(1, int.Parse(raw));
         }
 
-        static ScholaEnvironment CreateSingleAgent(GameObject root)
+        static SingleAgentEnvironment CreateSingleAgent(GameObject root)
         {
             var agentObject = new GameObject("Agent");
             agentObject.transform.SetParent(root.transform);
@@ -120,12 +120,12 @@ namespace AMD.Schola.Tests.Training
             episode.Agent = agentObject.transform;
             episode.Team = new[] { episode };
             // A lone agent's hooks may sit on the environment's GameObject.
-            var environment = root.AddComponent<ScholaEnvironment>();
+            var environment = root.AddComponent<SingleAgentEnvironment>();
             environment.SetAgent(agent);
             return environment;
         }
 
-        static ScholaEnvironment CreateMultiAgent(GameObject root, int agentCount)
+        static MultiAgentEnvironment CreateMultiAgent(GameObject root, int agentCount)
         {
             var agents = new List<KeyValuePair<string, ScholaAgent>>();
             var team = new Episode[agentCount];
@@ -142,7 +142,7 @@ namespace AMD.Schola.Tests.Training
             }
             foreach (var episode in team)
                 episode.Team = team;
-            var environment = root.AddComponent<ScholaEnvironment>();
+            var environment = root.AddComponent<MultiAgentEnvironment>();
             environment.SetAgents(agents);
             return environment;
         }

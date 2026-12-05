@@ -41,7 +41,7 @@ To launch from a terminal instead, keep Run Script On Play unchecked, enter Play
 
 1. Stop training/Play Mode and import your exported `danger_zone.onnx` into an Assets folder in Unity.
 2. Open the sample's **Scenes/ScholaDangerZoneInference.unity**.
-3. Select **Schola Danger Zone Environment**. In **Danger Zone Inference**, assign your imported asset to **Model**. This sample uses Danger Zone Inference to apply the policy through `ScholaEnvironment.Step`, including reward, danger detection, terminal status, and randomized resets.
+3. Select **Schola Danger Zone Environment**. In **Danger Zone Inference**, assign your imported asset to **Model**. This sample uses Danger Zone Inference to apply the policy through `IScholaEnvironment.Step` (from `SingleAgentEnvironment.AsTrainingEnvironment()`), including reward, danger detection, terminal status, and randomized resets.
 4. Keep Step Interval = 0.05 for a visible 20 actions/s demonstration. Press Play.
 5. The policy runs on CPU. After success, danger entry, leaving the arena, or the step limit, the scene holds for one second and starts another randomized episode. The HUD reports the outcome and cumulative counts.
 
@@ -68,12 +68,12 @@ The arena extends to x/z = +/-2.8. The danger visual is a flat cylinder of diame
 
 Reward is previous goal distance minus current goal distance, minus 0.005 per step. Success adds 5. Danger entry or leaving the arena subtracts 5 and terminates. Reaching 256 steps truncates. All distances use the x/z plane.
 
-Layout Seed controls the sample's deterministic random layout sequence. The UI's Seed controls PPO. ScholaEnvironment.Seed is currently a no-op, so changing the PPO seed alone does not change the layout sequence. Changing hazard radius, arena dimensions, keys, or reset distributions changes the task and calls for retraining.
+Layout Seed controls the sample's deterministic random layout sequence. The UI's Seed controls PPO. `IScholaEnvironment.Seed` on the built-in environments is currently a no-op, so changing the PPO seed alone does not change the layout sequence. Changing hazard radius, arena dimensions, keys, or reset distributions changes the task and calls for retraining.
 
 ## Code changes
 
-- `DangerZoneTask.cs` implements rewards, swept danger detection, planar projection, randomized resets, counters, and HUD. Its explicit episode-status reset hook avoids randomizing twice when ScholaEnvironment notifies both interfaces.
-- `DangerZoneInference.cs` uses the existing SentisPolicy and ScholaEnvironment.Step/Reset APIs for policy execution and automatic episode cycling.
+- `DangerZoneTask.cs` implements rewards, swept danger detection, planar projection, randomized resets, counters, and HUD. Its explicit episode-status reset hook avoids randomizing twice when the environment notifies both interfaces.
+- `DangerZoneInference.cs` uses the existing SentisPolicy and `IScholaEnvironment` Step/Reset for policy execution and automatic episode cycling.
 - `DangerZoneSceneBuilder.cs` builds the training/inference scenes and persistent colored materials. Training uses the gRPC Training Server UI and Python command.
 - `DangerZoneTests.cs` covers reset behavior, observations, swept hazard entry, success, projection, bounds, and truncation.
 - The sample runtime assembly references Unity.InferenceEngine for ModelAsset. Scene, material, script metadata and model assets preserve Unity references.

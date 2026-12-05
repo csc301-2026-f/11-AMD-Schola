@@ -84,13 +84,18 @@ line to skip the launch without changing the setting.
 ## Connect an existing scene
 
 1. Configure each `ScholaAgent` with sensors and actuators (US1/US2).
-2. Add a `ScholaEnvironment` (US3) and put the agent under its GameObject, or
-   assign the agent in its **Agents** list. Provide `IReward` and
-   `IEpisodeStatus` on the agent (or under that agent). With a single agent they
-   may sit anywhere under the environment, including its own GameObject. Without
-   them rewards remain zero and that agent never finishes, and Unity logs a
-   warning at startup. One component may implement both, and it is reset once
-   per episode.
+
+### Single-agent scene
+
+2. Add **Schola > Single Agent Environment** (US3) and assign the agent in
+   **Agent**, or put the agent under its GameObject and call `SetAgent`.
+   Training resolves this view through `AsTrainingEnvironment()`, which always
+   wires the agent as **`SingleAgent`** (`SingleAgentAdapter.DefaultAgentId`),
+   matching Unreal's single-agent adapter. Provide `IReward` and
+   `IEpisodeStatus` on the agent (or under that agent). They may sit anywhere
+   under the environment, including its own GameObject. Without them rewards
+   remain zero and that agent never finishes, and Unity logs a warning at
+   startup. One component may implement both, and it is reset once per episode.
 3. Add **Schola > gRPC Training Server** to the environment GameObject, or assign
    its **Environment** field explicitly. Default Port is **8000**.
 4. For PPO with `TranslateActuator`, set **Max Displacement** above zero, e.g.
@@ -101,6 +106,9 @@ line to skip the launch without changing the setting.
 6. Run `schola unity train --port 8000`. Optionally set `--seed`, `--timesteps`,
    `--checkpoint`, `--timeout` (seconds to wait for Unity to accept the
    connection), `--export-onnx` and `--onnx-path`.
+
+For several agents in one episode, use a **Multi Agent Environment** instead
+(see [Multi-agent training](#multi-agent-training)).
 
 Scene changes happen only on Unity's main thread. Each network step calls the
 environment's synchronous `Step` exactly once, applying live agents' actions
@@ -141,17 +149,21 @@ generated into `Training/Generated/`. `GymServiceImpl` maps each RPC onto
 
 - One or more environments per endpoint. Assign **Environments** on the gRPC
   Training Server in a fixed order: the first is ID **0**, then **1**, and so on.
-  Each entry is a separate `ScholaEnvironment` with its own agent hierarchy and
-  episode state. Stop training before changing this list. An empty list keeps
-  existing scenes working: the **Environment** field, or the component on the
-  server's GameObject, serves as environment **0**.
-  Each environment may declare one or many agents. A lone agent with no id is
-  **SingleAgent**; with several agents, a blank id uses the GameObject name.
-  Agent ids need only be unique inside their own environment. Provide one step
-  entry per registered environment. A reset resets every registered environment;
-  omitted per-environment settings use defaults. Unknown reset ids are rejected.
-  The server validates every environment's actions before any environment steps.
-  These environments advance sequentially on the main thread, not in parallel.
+  Each entry is a separate `ScholaEnvironmentComponent`
+  (`SingleAgentEnvironment` or `MultiAgentEnvironment`) with its own agent
+  hierarchy and episode state. The server resolves each view through
+  `AsTrainingEnvironment()` before stepping. Stop training before changing this
+  list. An empty list keeps existing scenes working: the **Environment** field,
+  or the component on the server's GameObject, serves as environment **0**.
+  A **Single Agent Environment** always exposes one training id:
+  **SingleAgent**. A **Multi Agent Environment** keys agents by string id; a
+  blank id uses the agent's GameObject name only (it never emits
+  **SingleAgent**). Agent ids need only be unique inside their own environment.
+  Provide one step entry per registered environment. A reset resets every
+  registered environment; omitted per-environment settings use defaults. Unknown
+  reset ids are rejected. The server validates every environment's actions before
+  any environment steps. These environments advance sequentially on the main
+  thread, not in parallel.
 - Supported values/spaces: **Dict**, **Box** with FLOAT32, **Discrete**, and
   **MultiBinary**. Unsupported types, mismatched action keys/shapes/lengths,
   NaN/infinity, and actions outside declared bounds fail the RPC with a gRPC
@@ -175,7 +187,7 @@ generated into `Training/Generated/`. `GymServiceImpl` maps each RPC onto
   retains its existing behavior of rejecting further steps until explicit reset.
 - Reset seeds/options are forwarded to `Seed`/`SetOptions` (options only when
   the request has some). The current
-  `ScholaEnvironment` implements those as no-ops; randomized seeded resets require environment support. The Python seed
+  the built-in environment components implement those as no-ops; randomized seeded resets require environment support. The Python seed
   still configures PPO.
   SB3 exposes one slot per agent, but resets belong to environments. The sync
   and async SB3 adapters use each environment's first agent-slot seed for that
@@ -191,12 +203,19 @@ generated into `Training/Generated/`. `GymServiceImpl` maps each RPC onto
   trainer owns an endpoint at a time. If Unity does not process a request within
   the component's **Request Timeout Seconds**, the RPC fails with
   `DEADLINE_EXCEEDED`; start/reset to resume. Stopping Play Mode shuts the server
-  down and releases queued work. No gRPC thread reads or mutates Unity scene
+  down after completing queued requests with `CANCELLED` errors. The pinned
+  Grpc.Core runtime uses a single forced shutdown call; repeated stop calls are
+  safe, and an unfinished shutdown prevents a premature restart. A trainer may
+  see `UNAVAILABLE` if the connection closes before its cancellation status arrives.
+  If a listening port is already occupied, startup logs the address and cause,
+  records `LastConnectionError`, and cleans up the failed server. Release the
+  port or choose another **Port**, then retry. No gRPC thread reads or mutates Unity scene
   state.
 
 ## Multiple environments on one connection
 
-1. Create a separate GameObject with a `ScholaEnvironment` for each episode.
+1. Create a separate GameObject with a **Single Agent Environment** or
+   **Multi Agent Environment** for each episode.
    Put each environment's agents and hooks under its own root. Separate the
    roots spatially so their scenes do not overlap.
 2. Add one **Schola > gRPC Training Server** and populate its **Environments**
@@ -214,11 +233,12 @@ rejects null or duplicate entries. Existing single-environment overloads remain.
 
 ## Multi-agent training
 
-1. Add a `ScholaEnvironment` and put each `ScholaAgent` under its GameObject,
-   or list them in its **Agents** field with a stable string id each. An agent
-   with no id uses its GameObject name, and the one that was called
-   **SingleAgent** is renamed when a second agent is added, so set explicit ids.
-   Put `IReward` and `IEpisodeStatus` on
+1. Add **Schola > Multi Agent Environment** and put each `ScholaAgent` under its
+   GameObject, or list them in **Agents** with a stable string id each, or call
+   `AddAgent` / `SetAgent` / `SetAgents` from code. With an empty list, every
+   active `ScholaAgent` under the GameObject is collected. A blank id always
+   resolves to that agent's GameObject name; this path never uses
+   **SingleAgent**. Put `IReward` and `IEpisodeStatus` on
    each agent (or under that agent, but not under a nested agent). Hooks on the
    environment's own GameObject are ignored once there are several agents. An
    agent with no episode status never finishes, so the environment never ends.

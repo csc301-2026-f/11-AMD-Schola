@@ -11,7 +11,7 @@ using UnityEngine.TestTools;
 namespace AMD.Schola.Tests.Environment
 {
     /// <summary>
-    /// <see cref="ScholaEnvironment"/> with two agents: agent-id maps, independent rewards and
+    /// <see cref="MultiAgentEnvironment"/> with two agents: agent-id maps, independent rewards and
     /// episode flags, agent ids and discovery, and rejection of an action map that does not
     /// match the registered agents.
     /// </summary>
@@ -23,7 +23,7 @@ namespace AMD.Schola.Tests.Environment
         static readonly Vector3 StartB = new Vector3(4f, 5f, 6f);
 
         GameObject m_Root;
-        ScholaEnvironment m_Environment;
+        MultiAgentEnvironment m_Environment;
         ScholaAgent m_AgentA;
         ScholaAgent m_AgentB;
         ScholaEnvironmentTestFixture.ScriptedReward m_RewardA;
@@ -34,8 +34,8 @@ namespace AMD.Schola.Tests.Environment
         [SetUp]
         public void SetUp()
         {
-            m_Root = new GameObject("ScholaEnvironment");
-            m_Environment = m_Root.AddComponent<ScholaEnvironment>();
+            m_Root = new GameObject("MultiAgentEnvironment");
+            m_Environment = m_Root.AddComponent<MultiAgentEnvironment>();
             m_AgentA = CreateAgent("AgentA", StartA, out m_RewardA, out m_StatusA);
             m_AgentB = CreateAgent("AgentB", StartB, out m_RewardB, out m_StatusB);
             m_Environment.SetAgents(
@@ -302,16 +302,66 @@ namespace AMD.Schola.Tests.Environment
         }
 
         [Test]
-        public void Initialize_LoneAgentWithBlankId_IsTheDefaultAgentId()
+        public void Initialize_OneBlankId_UsesGameObjectNameNotSingleAgent()
         {
-            m_Environment.SetAgent(m_AgentA);
+            m_Environment.SetAgents(
+                new[] { new KeyValuePair<string, ScholaAgent>(null, m_AgentA) }
+            );
 
             var definitions = m_Environment.Initialize();
 
-            Assert.That(
-                definitions.Keys,
-                Is.EquivalentTo(new[] { ScholaEnvironment.DefaultAgentId })
+            Assert.That(definitions.Keys, Is.EquivalentTo(new[] { "AgentA" }));
+            Assert.That(definitions.Keys, Does.Not.Contain(SingleAgentAdapter.DefaultAgentId));
+        }
+
+        [Test]
+        public void Initialize_AddingSecondAgent_DoesNotRenameFirstKey()
+        {
+            m_Environment.SetAgents(
+                new[] { new KeyValuePair<string, ScholaAgent>(null, m_AgentA) }
             );
+            var firstInit = m_Environment.Initialize();
+            Assert.That(firstInit.Keys, Is.EquivalentTo(new[] { "AgentA" }));
+
+            m_Environment.AddAgent(AgentBId, m_AgentB);
+            var secondInit = m_Environment.Initialize();
+
+            Assert.That(secondInit.Keys, Is.EquivalentTo(new[] { "AgentA", AgentBId }));
+            Assert.That(secondInit.ContainsKey("AgentA"), Is.True);
+        }
+
+        [Test]
+        public void RemoveAgent_BlankSlot_MatchesResolvedGameObjectName()
+        {
+            m_Environment.SetAgents(
+                new[]
+                {
+                    new KeyValuePair<string, ScholaAgent>("", m_AgentA),
+                    new KeyValuePair<string, ScholaAgent>(" ", m_AgentB),
+                }
+            );
+
+            Assert.That(m_Environment.RemoveAgent("AgentA"), Is.True);
+            Assert.That(m_Environment.RemoveAgent("AgentA"), Is.False);
+
+            var definitions = m_Environment.Initialize();
+
+            Assert.That(definitions.Keys, Is.EquivalentTo(new[] { "AgentB" }));
+        }
+
+        [Test]
+        public void SetAgent_BlankSlot_MatchesResolvedGameObjectNameAndReplaces()
+        {
+            m_Environment.SetAgents(
+                new[] { new KeyValuePair<string, ScholaAgent>(null, m_AgentA) }
+            );
+
+            m_Environment.SetAgent("AgentA", m_AgentB);
+
+            var definitions = m_Environment.Initialize();
+
+            Assert.That(definitions.Keys, Is.EquivalentTo(new[] { "AgentB" }));
+            Assert.That(definitions.ContainsKey("AgentA"), Is.False);
         }
 
         [Test]
@@ -330,7 +380,7 @@ namespace AMD.Schola.Tests.Environment
             var empty = new GameObject("EmptyEnvironment");
             try
             {
-                var environment = empty.AddComponent<ScholaEnvironment>();
+                var environment = empty.AddComponent<MultiAgentEnvironment>();
 
                 Assert.Throws<InvalidOperationException>(() => environment.Initialize());
             }

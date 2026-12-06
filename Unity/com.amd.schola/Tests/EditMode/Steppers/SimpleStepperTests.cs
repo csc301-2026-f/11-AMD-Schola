@@ -24,6 +24,16 @@ namespace AMD.Schola.Tests.Steppers
 
             public Point LastAction { get; private set; }
 
+            public Space Define()
+            {
+                return new DiscreteSpace { High = 10 + m_Id };
+            }
+
+            public Space DefineActionSpace()
+            {
+                return new DiscreteSpace { High = 20 + m_Id };
+            }
+
             public Point Observe()
             {
                 m_Log.Add($"observe:{m_Id}");
@@ -40,6 +50,16 @@ namespace AMD.Schola.Tests.Steppers
         // A real MonoBehaviour agent, so a test can destroy its GameObject.
         sealed class FakeBehaviourAgent : MonoBehaviour, IAgent
         {
+            public Space Define()
+            {
+                return new DiscreteSpace { High = 100 };
+            }
+
+            public Space DefineActionSpace()
+            {
+                return new DiscreteSpace { High = 100 };
+            }
+
             public Point Observe()
             {
                 return new DiscretePoint { Value = 99 };
@@ -52,11 +72,14 @@ namespace AMD.Schola.Tests.Steppers
         sealed class FakePolicy : IPolicy
         {
             public bool ShouldSucceed = true;
+            public bool ShouldInit = true;
             public int ThinkCalls;
+            public InteractionDefinition InitDefinition;
 
             public bool Init(InteractionDefinition definition)
             {
-                return true;
+                InitDefinition = definition;
+                return ShouldInit;
             }
 
             public bool Think(Point observations, out Point actions)
@@ -115,6 +138,34 @@ namespace AMD.Schola.Tests.Steppers
 
             LogAssert.Expect(LogType.Error, new Regex("No policy provided"));
             Assert.That(m_Stepper.Init(agents, null), Is.False);
+        }
+
+        [Test]
+        public void Init_InitialisesPolicyWithFirstAgentSpaces()
+        {
+            var agents = new List<IAgent> { new FakeAgent(3, m_Log), new FakeAgent(7, m_Log) };
+
+            Assert.That(m_Stepper.Init(agents, m_Policy), Is.True);
+
+            Assert.That(m_Policy.InitDefinition, Is.Not.Null);
+            Assert.That(
+                ((DiscreteSpace)m_Policy.InitDefinition.ObservationSpace).High,
+                Is.EqualTo(13)
+            );
+            Assert.That(((DiscreteSpace)m_Policy.InitDefinition.ActionSpace).High, Is.EqualTo(23));
+        }
+
+        [Test]
+        public void Init_PolicyInitFails_ReturnsFalse()
+        {
+            var agents = new List<IAgent> { new FakeAgent(0, m_Log) };
+            m_Policy.ShouldInit = false;
+
+            LogAssert.Expect(LogType.Error, new Regex("Policy could not be initialised"));
+            Assert.That(m_Stepper.Init(agents, m_Policy), Is.False);
+
+            LogAssert.Expect(LogType.Error, new Regex("Init must succeed before Step"));
+            Assert.That(m_Stepper.Step(), Is.False);
         }
 
         [Test]

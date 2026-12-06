@@ -133,21 +133,11 @@ namespace AMD.Schola
                 return false;
             }
 
-            var first = (ScholaAgent)agents[0];
-            var definition = new InteractionDefinition(first.Define(), first.DefineActionSpace());
-
             var policy = new SentisPolicy(m_Model, m_Backend);
-            if (!policy.Init(definition))
-            {
-                // SentisPolicy already logged why the model does not fit the agent.
-                policy.Dispose();
-                return false;
-            }
-
             var stepper = new SimpleStepper();
             if (!stepper.Init(agents, policy))
             {
-                // SimpleStepper already logged the reason.
+                // SimpleStepper and SentisPolicy already logged the reason.
                 policy.Dispose();
                 return false;
             }

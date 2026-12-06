@@ -171,6 +171,8 @@ classDiagram
   class TranslateActuator
   class IAgent {
     <<interface>>
+    +Define() Space
+    +DefineActionSpace() Space
     +Observe() Point
     +Act(Point)
   }
@@ -269,7 +271,7 @@ classDiagram
 - `MultiBinarySpace` / `MultiBinaryPoint` mirror Gymnasium `MultiBinary(n)` (`Shape`, `List<bool> Values`). They nest under Dict and round-trip through training (`shape: [n]`, `boolValues`). There is no dedicated MultiBinary sensor or actuator; default agents stay Box-only. `SentisPolicy` does not support MultiBinary.
 - Proto `MultiDiscrete` and `Text` remain unimplemented in Unity.
 - No `Space.Contains` / bound enforcement on Runtime types; training validation lives in `TrainingWire.Validate`.
-- Unity `IAgent` is Observe/Act only. It has no `Define` / `GetStatus` / `SetStatus` (those exist on Unreal `IAgent`; see [Unity vs Unreal](#7-unity-vs-unreal)). `ScholaAgent.Define` is a concrete method, not part of `IAgent`.
+- Unity `IAgent` has `Define` / `DefineActionSpace` / `Observe` / `Act`. It has no `GetStatus` / `SetStatus` (those exist on Unreal `IAgent`; see [Unity vs Unreal](#7-unity-vs-unreal)). A stepper uses `Define` / `DefineActionSpace` to initialise its policy.
 
 Sources: `Runtime/Sensors/`, `Runtime/Actuators/`, `Runtime/Agent/`, `Runtime/Points/`, `Runtime/Spaces/`, `Training/TrainingWire.cs`.
 
@@ -812,6 +814,7 @@ classDiagram
   }
   class IStepper {
     <<interface>>
+    +Init(agents, policy) bool
     +Step()
   }
   class SimpleStepper {
@@ -825,6 +828,8 @@ classDiagram
   }
   class IAgent {
     <<interface>>
+    +Define() Space
+    +DefineActionSpace() Space
     +Observe() Point
     +Act(Point)
   }
@@ -837,7 +842,7 @@ classDiagram
   SentisPolicy ..|> IPolicy
 ```
 
-`PolicyRunner` is the inspector entry: assign agents and a `ModelAsset`, enter Play Mode. It builds `SentisPolicy`, wraps agents in `SimpleStepper`, and calls `Step` on it every `FramesPerStep` frames from its own `Update`. If a step fails or throws, it logs once and stops.
+`PolicyRunner` is the inspector entry: assign agents and a `ModelAsset`, enter Play Mode. It builds `SentisPolicy` and hands it with the agents to `SimpleStepper`, whose `Init` initialises the policy from the first agent's `Define` / `DefineActionSpace`. It then calls `Step` on it every `FramesPerStep` frames from its own `Update`. If a step fails or throws, it logs once and stops.
 
 `SentisPolicy` supports Dict spaces with **Box** observations and **Box or Discrete** actions. It does **not** support MultiBinary. `SimpleStepper` can drive many `IAgent`s with one shared `IPolicy` (inference-only multi-agent by list index, not a training multi-agent environment).
 
@@ -851,6 +856,8 @@ sequenceDiagram
   participant Policy as SentisPolicy
 
   Note over PolicyRunner,Policy: Start builds SentisPolicy and SimpleStepper
+  PolicyRunner ->> Stepper: Init(agents, policy)
+  Stepper ->> Policy: Init(first agent's spaces)
   PolicyRunner ->> Stepper: Step every N frames
   loop each living IAgent by list index
     Stepper ->> Agent: Observe
@@ -970,7 +977,7 @@ classDiagram
 
 Differences that matter for Unity training:
 
-- Unreal `IAgent` also has `Define`, `GetStatus`, `SetStatus`. Unity `IAgent` is Observe/Act only; `ScholaAgent.Define` is concrete.
+- Unreal `IAgent` also has `GetStatus`, `SetStatus`. Unity `IAgent` has `Define` / `DefineActionSpace` / `Observe` / `Act` only.
 - Unreal environments fill `FAgentState.Reward` / `bTerminated` / `bTruncated` inside `Step`. They have no `IReward` / `IEpisodeStatus`.
 - Unity `IScholaEnvironment` matches Unreal's type-erased `IScholaEnvironment`, with maps keyed by agent id and reward and episode flags filled per agent inside `Step`. Unity again exposes separate user-facing single- and multi-agent components (like Unreal's Blueprint-facing split), resolved through `SingleAgentAdapter` or direct `MultiAgentEnvironment` on the training path.
 - Unreal keeps the finished-agent rule inside `TScholaEnvironment::Step`. Unity keeps it in `TrainingSession`, so the environment only moves the agents it is given actions for.

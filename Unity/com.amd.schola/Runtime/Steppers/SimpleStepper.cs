@@ -45,6 +45,19 @@ namespace AMD.Schola
                 return false;
             }
 
+            // All agents share one policy, so the first agent's spaces stand for all of them.
+            var definition = new InteractionDefinition(
+                agentCopy[0].Define(),
+                agentCopy[0].DefineActionSpace()
+            );
+            if (!policy.Init(definition))
+            {
+                Debug.LogError(
+                    $"{nameof(SimpleStepper)}.Init(): Policy could not be initialised for these agents."
+                );
+                return false;
+            }
+
             m_Agents = agentCopy;
             m_Policy = policy;
             return true;

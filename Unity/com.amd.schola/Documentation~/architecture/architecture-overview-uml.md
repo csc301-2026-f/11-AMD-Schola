@@ -84,8 +84,8 @@ classDiagram
     +Act(Point)
   }
   class ScholaAgent {
-    +Sensors IReadOnlyList~PositionSensor~
-    +Actuators IReadOnlyList~TranslateActuator~
+    +Sensors IReadOnlyList~ISensor~
+    +Actuators IReadOnlyList~IActuator~
     +Define() Space
     +DefineActionSpace() Space
     +Observe() Point
@@ -93,20 +93,19 @@ classDiagram
   }
   class ISensor {
     <<interface>>
+    +ObservationKey string
     +GetObservationSpace() Space
     +CollectObservations() Point
   }
-  class PositionSensor {
-    +ObservationKey string
-  }
+  class PositionSensor
   class IActuator {
     <<interface>>
+    +ActionKey string
     +GetActionSpace() Space
+    +ValidateAction(Point)
     +TakeAction(Point)
   }
-  class TranslateActuator {
-    +ActionKey string
-  }
+  class TranslateActuator
   class IReward {
     <<interface>>
     <<placeholder>>
@@ -176,8 +175,8 @@ classDiagram
   ScholaAgent ..|> IAgent
   PositionSensor ..|> ISensor
   TranslateActuator ..|> IActuator
-  ScholaAgent "1" *-- "*" PositionSensor
-  ScholaAgent "1" *-- "*" TranslateActuator
+  ScholaAgent "1" o-- "*" ISensor
+  ScholaAgent "1" o-- "*" IActuator
 
   SimpleStepper ..|> IStepper
   SentisPolicy ..|> IPolicy
@@ -189,7 +188,7 @@ classDiagram
 
 **Cardinality:** One or more `ScholaEnvironmentComponent` views per server (ordered indices). **Single Agent Environment** always trains under `"SingleAgent"` via `SingleAgentAdapter`. **Multi Agent Environment** keys agents by id (blank id → GameObject name only). Python `GymEnv` stays one agent per env; `schola unity train` uses SB3 `VecEnv` and can train many agents on one env (shared policy).
 
-**Sensor/actuator lists:** `ScholaAgent` stores concrete `PositionSensor` / `TranslateActuator` lists, not `ISensor` / `IActuator`. New sensor or actuator types require an agent code change.
+**Sensor/actuator lists:** `ScholaAgent` holds any MonoBehaviour that implements `ISensor` / `IActuator`, so a custom sensor or actuator needs no agent change. `PositionSensor` and `TranslateActuator` are the built-in ones. The lists are saved as `MonoBehaviour` references because Unity cannot serialize interface fields. A component in the wrong list throws a clear error.
 
 **Shared loop:** Training and inference both call `IAgent.Observe` / `IAgent.Act`. Only training uses environment reward, terminated/truncated, reset, and the gRPC connection.
 

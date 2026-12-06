@@ -359,9 +359,9 @@ namespace AMD.Schola
                 // Actuators may be bound to parent or sibling objects, not only descendants.
                 foreach (var actuator in agent.Actuators)
                 {
-                    if (actuator != null)
+                    if (actuator is Component component)
                     {
-                        CapturePose(actuator.transform, seen);
+                        CapturePose(component.transform, seen);
                     }
                 }
             }

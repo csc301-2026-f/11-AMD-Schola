@@ -1,6 +1,6 @@
 # Danger Zone training and inference
 
-The blue agent learns to reach the orange target while avoiding the red circle. Every episode randomizes the agent and target z coordinates in [-1.6, 1.6]. The agent starts at x = -2 and the target at x = 2. The red zone stays at the origin. Position observations and bounded translation actions travel through the existing Schola bridge to Stable-Baselines3 PPO.
+The blue agent learns to reach the orange target while avoiding the red circle. Every episode randomizes the agent and target local z coordinates in [-1.6, 1.6]. Relative to the environment root, the agent starts at x = -2 and the target at x = 2. The red zone stays at the local origin. Position observations and bounded translation actions travel through Schola to Stable-Baselines3 PPO.
 
 ## Install and open in Unity
 
@@ -43,7 +43,7 @@ To launch from a terminal instead, keep Run Script On Play unchecked, enter Play
 2. Open the sample's **Scenes/ScholaDangerZoneInference.unity**.
 3. Select **Schola Danger Zone Environment**. In **Danger Zone Inference**, assign your imported asset to **Model**. This sample uses Danger Zone Inference to apply the policy through `IScholaEnvironment.Step` (from `SingleAgentEnvironment.AsTrainingEnvironment()`), including reward, danger detection, terminal status, and randomized resets.
 4. Keep Step Interval = 0.05 for a visible 20 actions/s demonstration. Press Play.
-5. The policy runs on CPU. After success, danger entry, leaving the arena, or the step limit, the scene holds for one second and starts another randomized episode. The HUD reports the outcome and cumulative counts.
+5. The policy runs on CPU. After success, danger entry, leaving the arena, or the step limit, the scene holds for one second and starts another randomized episode. The HUD reports the outcome and cumulative counts. Disabling and re-enabling **Danger Zone Inference** or its GameObject starts a fresh episode.
 
 The inference scene includes a reference policy for this task. Replace its Model assignment with your newly exported model to showcase your own training result.
 
@@ -58,15 +58,17 @@ The builder assigns these references for you. For a scene assembled by hand:
 | Root | Schola Environment, Danger Zone Task, and gRPC Training Server for training |
 | Agent | Position Sensor key `agent_position`, Translate Actuator key `translate` with Max Displacement 0.1, and Schola Agent |
 | Target | Position Sensor key `target_position` |
-| Danger Zone | Position Sensor key `danger_position`, at (0, 0.02, 0) |
+| Danger Zone | Position Sensor key `danger_position`, at local position (0, 0.02, 0) under the environment root |
 | Schola Agent | Sensors list contains agent, target, and danger sensors; Actuators list contains agent's Translate Actuator |
 | Schola Environment | Agent points to the Schola Agent |
 | Danger Zone Task | Agent, Target, and Danger point to their transforms; Danger Radius = 0.8, Arrival Distance = 0.3, Max Steps = 256, Layout Seed = 7 |
 | Inference root | Use Danger Zone Inference with environment, agent, and exported Model assigned |
 
-The arena extends to x/z = +/-2.8. The danger visual is a flat cylinder of diameter 1.6. Danger detection checks the complete movement segment against a radius-0.8 circle, so jumping through the circle is also a failure. The agent center determines danger entry. Movement stays at y = 0.25, with the y action projected away before collecting reward/observations. The existing three-value action contract is preserved.
+Reset positions, arena bounds, height, and task distances use the local coordinates of the GameObject holding **Danger Zone Task**. Keep the agent, target, danger zone, and arena beneath that root. Move, rotate, or scale the whole root to place a copy elsewhere. The arena extends to local x/z = +/-2.8. The danger visual is a flat cylinder of local diameter 1.6. Danger detection checks the complete movement segment against a local radius-0.8 circle, so jumping through the circle is also a failure. The agent center determines danger entry. Movement stays at local y = 0.25, with movement normal to the arena projected away before collecting reward/observations.
 
-Reward is previous goal distance minus current goal distance, minus 0.005 per step. Success adds 5. Danger entry or leaving the arena subtracts 5 and terminates. Reaching 256 steps truncates. All distances use the x/z plane.
+Position sensors still report world coordinates, and the three-value actions remain world-space displacements. Moving or rotating the layout changes the policy's inputs and action directions; retrain for the new layout rather than assuming the bundled policy will work there. When combining copies for training, remove extra gRPC Training Server components and register the copies in one server's Environments list.
+
+Reward is previous goal distance minus current goal distance, minus 0.005 per step. Success adds 5. Danger entry or leaving the arena subtracts 5 and terminates. Reaching 256 steps truncates. All distances use the root's local x/z plane.
 
 Layout Seed controls the sample's deterministic random layout sequence. The UI's Seed controls PPO. `IScholaEnvironment.Seed` on the built-in environments is currently a no-op, so changing the PPO seed alone does not change the layout sequence. Changing hazard radius, arena dimensions, keys, or reset distributions changes the task and calls for retraining.
 

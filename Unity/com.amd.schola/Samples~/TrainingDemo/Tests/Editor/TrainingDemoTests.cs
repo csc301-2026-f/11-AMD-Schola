@@ -61,6 +61,46 @@ namespace AMD.Schola.Samples.TrainingDemo.Tests
         }
 
         [UnityEngine.TestTools.UnityTest]
+        public System.Collections.IEnumerator MultiAgentSceneMenu_DuringPlayModeLeavesSceneUntouched()
+        {
+            EditorSceneManager.OpenScene(
+                DangerZoneSceneBuilder.SamplePath() + "/Scenes/ScholaInferenceDemo.unity"
+            );
+            yield return new UnityEngine.TestTools.EnterPlayMode();
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            var sceneCount = UnityEngine.SceneManagement.SceneManager.sceneCount;
+            var roots = scene
+                .GetRootGameObjects()
+                .Select(root => root.GetInstanceID())
+                .OrderBy(id => id)
+                .ToArray();
+            UnityEngine.TestTools.LogAssert.Expect(
+                LogType.Warning,
+                "Stop Play Mode before creating a Schola scene."
+            );
+
+            Assert.DoesNotThrow(() => TrainingDemoSceneBuilder.CreateMultiAgentScene());
+
+            Assert.That(
+                UnityEngine.SceneManagement.SceneManager.GetActiveScene(),
+                Is.EqualTo(scene)
+            );
+            Assert.That(
+                UnityEngine.SceneManagement.SceneManager.sceneCount,
+                Is.EqualTo(sceneCount)
+            );
+            Assert.That(
+                scene
+                    .GetRootGameObjects()
+                    .Select(root => root.GetInstanceID())
+                    .OrderBy(id => id)
+                    .ToArray(),
+                Is.EqualTo(roots)
+            );
+            yield return new UnityEngine.TestTools.ExitPlayMode();
+        }
+
+        [UnityEngine.TestTools.UnityTest]
         public System.Collections.IEnumerator ShippedInferenceScene_RunsWithoutPythonAndReachesTarget()
         {
             var script = AssetDatabase.FindAssets("TrainingDemoSceneBuilder t:MonoScript")[0];

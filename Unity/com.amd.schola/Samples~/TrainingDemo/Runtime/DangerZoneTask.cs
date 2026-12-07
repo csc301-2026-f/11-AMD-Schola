@@ -27,7 +27,7 @@ namespace AMD.Schola.Samples.TrainingDemo
         [SerializeField]
         int m_LayoutSeed = 7;
         System.Random m_Random;
-        Vector3 m_PreviousPosition;
+        Vector3 m_PreviousLocalPosition;
         float m_PreviousDistance;
         bool m_Terminated;
         bool m_Truncated;
@@ -64,10 +64,12 @@ namespace AMD.Schola.Samples.TrainingDemo
         {
             if (m_Random == null)
                 m_Random = new System.Random(m_LayoutSeed);
-            m_Agent.position = new Vector3(-2f, 0.25f, RandomLane());
-            m_Target.position = new Vector3(2f, 0.25f, RandomLane());
-            m_PreviousPosition = m_Agent.position;
-            m_PreviousDistance = PlanarDistance(m_Agent.position, m_Target.position);
+            // Keep task geometry relative to this arena when its root is moved or rotated.
+            m_PreviousLocalPosition = new Vector3(-2f, 0.25f, RandomLane());
+            var targetPosition = new Vector3(2f, 0.25f, RandomLane());
+            m_Agent.position = transform.TransformPoint(m_PreviousLocalPosition);
+            m_Target.position = transform.TransformPoint(targetPosition);
+            m_PreviousDistance = PlanarDistance(m_PreviousLocalPosition, targetPosition);
             Steps = 0;
             EpisodeReward = 0f;
             m_Terminated = false;
@@ -82,13 +84,16 @@ namespace AMD.Schola.Samples.TrainingDemo
             if (Finished)
                 return 0f;
             // TranslateActuator has three outputs. This task projects movement onto the arena.
-            var position = m_Agent.position;
+            var position = transform.InverseTransformPoint(m_Agent.position);
             position.y = 0.25f;
-            m_Agent.position = position;
+            m_Agent.position = transform.TransformPoint(position);
             Steps++;
-            var distance = PlanarDistance(position, m_Target.position);
+            var distance = PlanarDistance(
+                position,
+                transform.InverseTransformPoint(m_Target.position)
+            );
             var reward = m_PreviousDistance - distance - 0.005f;
-            if (CrossesDanger(m_PreviousPosition, position))
+            if (CrossesDanger(m_PreviousLocalPosition, position))
             {
                 reward -= 5f;
                 Finish("Entered danger zone", false);
@@ -109,7 +114,7 @@ namespace AMD.Schola.Samples.TrainingDemo
                 Failures++;
                 LastResult = "Step limit";
             }
-            m_PreviousPosition = position;
+            m_PreviousLocalPosition = position;
             m_PreviousDistance = distance;
             EpisodeReward += reward;
             return reward;
@@ -135,7 +140,8 @@ namespace AMD.Schola.Samples.TrainingDemo
         {
             var a = new Vector2(start.x, start.z);
             var delta = new Vector2(end.x - start.x, end.z - start.z);
-            var center = new Vector2(m_Danger.position.x, m_Danger.position.z);
+            var danger = transform.InverseTransformPoint(m_Danger.position);
+            var center = new Vector2(danger.x, danger.z);
             var fraction =
                 delta.sqrMagnitude > 0f
                     ? Mathf.Clamp01(Vector2.Dot(center - a, delta) / delta.sqrMagnitude)

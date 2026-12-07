@@ -117,6 +117,11 @@ namespace AMD.Schola.Samples.TrainingDemo.Editor
         [MenuItem("Tools/Schola/Create Multi-Agent Training Demo Scene")]
         public static void CreateMultiAgentScene()
         {
+            if (EditorApplication.isPlayingOrWillChangePlaymode)
+            {
+                Debug.LogWarning("Stop Play Mode before creating a Schola scene.");
+                return;
+            }
             if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
                 return;
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);

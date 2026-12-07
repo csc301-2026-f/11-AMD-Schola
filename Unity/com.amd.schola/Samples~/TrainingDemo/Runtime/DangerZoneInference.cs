@@ -22,6 +22,7 @@ namespace AMD.Schola.Samples.TrainingDemo
         Point m_Observations;
         float m_NextStep;
         bool m_ResetPending;
+        bool m_HasStarted;
         public ModelAsset Model
         {
             get => m_Model;
@@ -38,6 +39,19 @@ namespace AMD.Schola.Samples.TrainingDemo
             m_Environment != null ? m_Environment.AsTrainingEnvironment() : null;
 
         void Start()
+        {
+            m_HasStarted = true;
+            StartInference();
+        }
+
+        void OnEnable()
+        {
+            // Keep first initialization in Start so callers can Configure after AddComponent.
+            if (m_HasStarted)
+                StartInference();
+        }
+
+        void StartInference()
         {
             if (m_Environment == null || m_Model == null)
             {
@@ -59,6 +73,8 @@ namespace AMD.Schola.Samples.TrainingDemo
                 return;
             }
             m_Observations = training.Reset()[m_AgentId].Observations;
+            m_ResetPending = false;
+            m_NextStep = 0f;
         }
 
         void Update()

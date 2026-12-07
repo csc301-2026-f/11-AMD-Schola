@@ -12,6 +12,8 @@ namespace AMD.Schola
         bool RequiresPhysicsStepping { get; }
         IReadOnlyCollection<Rigidbody> PhysicsBodies { get; }
         void ValidateActions(IReadOnlyDictionary<string, Point> actions);
+
+        /// <summary>Apply the same actions after ValidateActions succeeds for the entire batch.</summary>
         void ApplyActions(IReadOnlyDictionary<string, Point> actions);
         void ApplyPhysics(float deltaTime);
         IReadOnlyDictionary<string, AgentState> CollectStates(

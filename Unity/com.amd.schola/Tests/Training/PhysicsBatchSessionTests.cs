@@ -3,9 +3,11 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 using AMD.Schola.Training;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.TestTools;
 
 namespace AMD.Schola.Tests.Training
 {
@@ -211,6 +213,60 @@ namespace AMD.Schola.Tests.Training
             }
             foreach (var probe in m_Probes)
                 Assert.That(probe.OtherPosition, Is.EqualTo(0.004).Within(0.0001));
+        }
+
+        [Test]
+        public void DedicatedBatchValidatesOnceAndAppliesOnlyTheLastKeyWinner()
+        {
+            var env = Environment("duplicates");
+            var root = m_Objects[0];
+            var shadowed = root.AddComponent<PhysicsValidationProbe>();
+            var winner = root.AddComponent<PhysicsValidationProbe>();
+            root.GetComponent<ScholaAgent>().SetActuators(new IActuator[] { shadowed, winner });
+            m_Batch = new TrainingBatchSession(new[] { env }, .02f);
+            LogAssert.Expect(LogType.Warning, new Regex("Duplicate action key 'movement'"));
+            Assert.That(Handle("start").ok, Is.True);
+            Assert.That(Handle("reset").ok, Is.True);
+            var result = Handle("step");
+            Assert.That(result.ok, Is.True, result.error);
+            Assert.That(winner.ValidateCalls, Is.EqualTo(1));
+            Assert.That(winner.ActCalls, Is.EqualTo(1));
+            Assert.That(winner.PhysicsCalls, Is.EqualTo(1));
+            Assert.That(shadowed.ValidateCalls, Is.Zero);
+            Assert.That(shadowed.ActCalls, Is.Zero);
+            Assert.That(shadowed.PhysicsCalls, Is.Zero);
+            Assert.That(m_Bodies[0].position.x, Is.EqualTo(.004f).Within(.0001));
+        }
+
+        public sealed class PhysicsValidationProbe : MonoBehaviour, IActuator, IPhysicsActuator
+        {
+            public int ValidateCalls,
+                ActCalls,
+                PhysicsCalls;
+            float m_Input = 1;
+            public string ActionKey => "movement";
+            public Rigidbody Body => GetComponent<Rigidbody>();
+
+            public void InitActuator() { }
+
+            public Space GetActionSpace() =>
+                new BoxSpace { Dimensions = { new BoxSpaceDimension(-1, 1) } };
+
+            public void ValidateAction(Point action) => ValidateCalls++;
+
+            public void TakeAction(Point action)
+            {
+                ActCalls++;
+                m_Input = ((BoxPoint)action).Values[0];
+            }
+
+            public void ApplyPhysics(float deltaTime)
+            {
+                PhysicsCalls++;
+                Body.AddForce(Vector3.right * (10 * m_Input), ForceMode.Acceleration);
+            }
+
+            public void ClearPhysicsAction() => m_Input = 0;
         }
 
         [Test]

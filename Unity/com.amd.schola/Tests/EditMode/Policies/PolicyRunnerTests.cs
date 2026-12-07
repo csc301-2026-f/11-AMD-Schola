@@ -190,6 +190,76 @@ namespace AMD.Schola.Tests.Policies
         }
 
         [Test]
+        public void ShadowedPhysicsActuatorDoesNotRequirePhysicsStepping()
+        {
+            m_AgentObject.AddComponent<Rigidbody>().useGravity = false;
+            var shadowed = m_AgentObject.AddComponent<MovementActuator>();
+            shadowed.ActionKey = "translate";
+            m_Agent.SetActuators(
+                new IActuator[] { shadowed, m_AgentObject.GetComponent<TranslateActuator>() }
+            );
+            m_Runner.Model = LoadModel(ReachTargetPath);
+            LogAssert.Expect(LogType.Warning, new Regex("Duplicate action key 'translate'"));
+            Assert.That(m_Runner.StartRunning(), Is.True);
+        }
+
+        [Test]
+        public void PhysicsRunnerUsesLastKeyWinnerAndInitializesEachComponentOnce()
+        {
+            var body = m_AgentObject.AddComponent<Rigidbody>();
+            body.useGravity = false;
+            var shadowed = m_AgentObject.AddComponent<PhysicsLifecycleProbe>();
+            var winner = m_AgentObject.AddComponent<PhysicsLifecycleProbe>();
+            m_Agent.SetActuators(new IActuator[] { shadowed, winner });
+            m_Runner.Model = LoadModel(ReachTargetPath);
+            m_Runner.PhysicsStepping = true;
+            m_Runner.FramesPerStep = 3;
+            LogAssert.Expect(LogType.Warning, new Regex("Duplicate action key 'translate'"));
+            Assert.That(m_Runner.StartRunning(), Is.True);
+            Assert.That(shadowed.InitCalls, Is.EqualTo(1));
+            Assert.That(winner.InitCalls, Is.EqualTo(1));
+            RunFixedUpdate();
+            RunFixedUpdate();
+            Assert.That(shadowed.ValidateCalls, Is.Zero);
+            Assert.That(shadowed.ActCalls, Is.Zero);
+            Assert.That(shadowed.PhysicsCalls, Is.Zero);
+            Assert.That(winner.ValidateCalls, Is.EqualTo(1));
+            Assert.That(winner.ActCalls, Is.EqualTo(1));
+            Assert.That(winner.PhysicsCalls, Is.EqualTo(2));
+        }
+
+        public sealed class PhysicsLifecycleProbe : MonoBehaviour, IActuator, IPhysicsActuator
+        {
+            public int InitCalls,
+                ValidateCalls,
+                ActCalls,
+                PhysicsCalls;
+            public string ActionKey => "translate";
+            public Rigidbody Body => GetComponent<Rigidbody>();
+
+            public void InitActuator() => InitCalls++;
+
+            public Space GetActionSpace() =>
+                new BoxSpace
+                {
+                    Dimensions =
+                    {
+                        new BoxSpaceDimension(-1, 1),
+                        new BoxSpaceDimension(-1, 1),
+                        new BoxSpaceDimension(-1, 1),
+                    },
+                };
+
+            public void ValidateAction(Point action) => ValidateCalls++;
+
+            public void TakeAction(Point action) => ActCalls++;
+
+            public void ApplyPhysics(float deltaTime) => PhysicsCalls++;
+
+            public void ClearPhysicsAction() { }
+        }
+
+        [Test]
         public void ConflictingRunner_DoesNotClearTheOwnersHeldMovement()
         {
             var body = m_AgentObject.AddComponent<Rigidbody>();

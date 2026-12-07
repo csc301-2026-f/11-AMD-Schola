@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Advanced Micro Devices, Inc. All Rights Reserved.
 
 using System.IO;
+using System.Reflection;
 using AMD.Schola.Training;
 using NUnit.Framework;
 using UnityEngine;
@@ -13,12 +14,33 @@ namespace AMD.Schola.Tests.Training
     /// </summary>
     public sealed class TrainingScriptSettingsTests
     {
+        static string ExpectedSystemPython =>
+            Application.platform == RuntimePlatform.OSXEditor
+            || Application.platform == RuntimePlatform.LinuxEditor
+                ? "python3"
+                : "python";
+
+        [TestCase(RuntimePlatform.WindowsEditor, "python")]
+        [TestCase(RuntimePlatform.WindowsPlayer, "python")]
+        [TestCase(RuntimePlatform.OSXEditor, "python3")]
+        [TestCase(RuntimePlatform.OSXPlayer, "python3")]
+        [TestCase(RuntimePlatform.LinuxEditor, "python3")]
+        [TestCase(RuntimePlatform.LinuxPlayer, "python3")]
+        public void SystemPython_MatchesUnityPlatform(RuntimePlatform platform, string expected)
+        {
+            var selector = typeof(TrainingScriptSettings).GetMethod(
+                "SystemPythonExecutable",
+                BindingFlags.Static | BindingFlags.NonPublic
+            );
+            Assert.That(selector.Invoke(null, new object[] { platform }), Is.EqualTo(expected));
+        }
+
         [Test]
         public void Default_RunsBuiltinUnityTrainWithSystemPython()
         {
             var script = new TrainingScriptSettings().GetLaunchableScript(8000, 30);
 
-            Assert.That(script.ScriptUrl, Is.EqualTo("python"));
+            Assert.That(script.ScriptUrl, Is.EqualTo(ExpectedSystemPython));
             Assert.That(
                 script.Args,
                 Is.EqualTo(
@@ -123,7 +145,7 @@ namespace AMD.Schola.Tests.Training
 
             var script = settings.GetLaunchableScript(9000, 15);
 
-            Assert.That(script.ScriptUrl, Is.EqualTo("python"));
+            Assert.That(script.ScriptUrl, Is.EqualTo(ExpectedSystemPython));
             Assert.That(
                 script.Args,
                 Is.EqualTo("\"my train.py\" --algo ppo --verbose --port 9000 --timeout 15")

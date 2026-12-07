@@ -177,7 +177,8 @@ namespace AMD.Schola
                     owner != null
                     && collider.attachedRigidbody != null
                     && owner
-                        .Actuators.OfType<IPhysicsActuator>()
+                        .EffectiveActuators()
+                        .OfType<IPhysicsActuator>()
                         .Any(a => a.Body == collider.attachedRigidbody)
                 )
                     continue;

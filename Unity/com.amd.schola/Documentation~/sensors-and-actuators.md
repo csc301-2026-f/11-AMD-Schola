@@ -1,12 +1,12 @@
 # Modular sensors, actuators, and visual training
 
-Add components using **Add Component > Schola > Sensors** or **Schola > Actuators**. Drag each component into the corresponding **Sensors** or **Actuators** list on **Schola Agent**. Components implement `ISensor` / `IActuator`; custom implementations continue to work. Keys must be unique within each list and remain unchanged for a session/model.
+Add components using **Add Component > Schola > Sensors** or **Schola > Actuators**. Drag each component into the corresponding **Sensors** or **Actuators** list on **Schola Agent**. Components implement `ISensor` / `IActuator`; custom implementations continue to work. Use unique keys within each list and keep them unchanged for a session/model. Duplicate keys warn and the last assigned component wins, matching ScholaAgent. Physics ownership and held commands use that same effective actuator selection.
 
 ## Sensors
 
 | Component | Configuration | Observation |
 | --- | --- | --- |
-| Position Sensor | Existing position settings | Existing vector; unchanged |
+| Position Sensor | World (default) or Local coordinates | Existing position vector |
 | Raycast Sensor | Ray count (default 5), horizontal spread (90°), maximum distance (20), layer mask, trigger policy, tracked tags | One flat Box `[0,1]`. Per ray: tag flags in Inspector order, hit flag, distance / maximum distance. Misses are all zero, matching Unreal. Rays run left to right; full-circle fans do not duplicate endpoints. |
 | Camera Sensor | Assigned Camera, width/height (default 84×84, minimum 36), grayscale | Float Box `[0,1]` in CHW order: `(3,H,W)` RGB or `(1,H,W)` grayscale, top row first. One fresh synchronous render per observation. |
 
@@ -18,7 +18,7 @@ Camera observations support Built-in and URP Base Cameras with StandardRequest s
 
 | Component | Configuration | Action |
 | --- | --- | --- |
-| Translate Actuator | Existing displacement settings | Existing translation; unchanged |
+| Translate Actuator | Displacement bounds and World (default) or Local coordinates | Existing translation |
 | Movement Actuator | Dynamic Rigidbody (falls back to parent), enabled axes (XZ), acceleration (10), local/world coordinates | Box `[-1,1]`, enabled axes in X/Y/Z order; acceleration applied every physics tick |
 | Rotation Actuator | Rigidbody or optional child Aim Target, enabled axes (Y), scale, local/world coordinates | Box `[-1,1]`. Body uses angular acceleration in degrees/s²; Aim Target applies degrees per decision. A dynamic body must use the Rigidbody path. |
 | Teleport Actuator | Rigidbody or own Transform, axes (XZ), per-axis step distance, local/world coordinates, clear velocity | Relative step once per decision. **Native Discrete**: MultiDiscrete, three choices per axis: stay=0, positive=1, negative=2. **SB3 Continuous**: Box `[-1,1]`, negative/stay/positive selected around the inclusive dead zone (default ±0.33). |
@@ -46,7 +46,7 @@ SB3 and RLlib both support camera plus vector observations without flattening ca
 
 Image checkpoints record `schola_image_encoder_version=1`, their observation schema, and catalog class so restore, evaluation, and ONNX export use the same encoder. Legacy vector checkpoints retain their existing flattened path. Exports preserve named sensor inputs and actuator outputs. Unity SentisPolicy accepts integer MultiDiscrete outputs and rejects invalid categories.
 
-Native Apple Silicon gRPC loading is a separate platform prerequisite tracked in [PR #49](https://github.com/csc301-2026-f/11-AMD-Schola/pull/49). Until it is merged, main's macOS plugin needs an Intel Editor under Rosetta. This feature does not replace or duplicate that native binary.
+Native Apple Silicon training uses the universal macOS gRPC plugin merged in [PR #49](https://github.com/csc301-2026-f/11-AMD-Schola/pull/49). Native ARM64 Unity no longer needs Rosetta. This feature inherits that plugin from main.
 
 ## Validation
 
@@ -58,8 +58,8 @@ For the existing live integration host, set `SCHOLA_TEST_UNITY_PARITY=1` before 
 
 ### Implementation verification (2026-12-07)
 
-Unity 6000.3.24f1 on Apple Silicon: 248 headless tests passed, with 26 existing native-gRPC tests skipped on ARM64 and the two rendering tests run separately. Both graphics tests passed on Metal, including Built-in and URP fresh-frame capture, CHW orientation, and state/resource cleanup. The fixed-tick runner test checks held movement across decision intervals and clearing commands on stop.
+Unity 6000.3.24f1 on Apple Silicon after integrating main: 313 headless tests passed, including all native-gRPC tests. The two rendering tests ran separately. Both graphics tests passed on Metal, including Built-in and URP fresh-frame capture, CHW orientation, and state/resource cleanup. The fixed-tick runner tests check held movement across decision intervals, clearing commands on stop, single initialization, and duplicate-key selection. Dedicated training validates each agent once per decision and applies only its effective actuators.
 
 The Python Unity suite passed 17 tests (16 optional live cases skipped without a configured host). Independent live-host runs then trained SB3 PPO for 128 steps and RLlib PPO for a 32-step batch using actual position/raycast/camera observations and Rigidbody movement/rotation/teleport. Both saved and restored checkpoints and exported ONNX. RLlib used native discrete teleport through the production ScholaEnvRunner. Both exports loaded into Unity Sentis: movement, rotation, and teleport matched Python/ONNX Runtime outputs to absolute tolerance 0.0001, and both drove real components through eight fixed ticks with decisions every three ticks. These are integration smoke runs, not trained navigation benchmarks.
 
-The ARM64 live host used a temporary copy of this package with PR #49's universal gRPC binary/import settings overlaid. No native binaries or import settings from that PR are included here. The broader Python regression run passed 384 tests; its one macOS failure is the existing SB3 evaluation helper importing Unreal's unsupported Darwin build-tool code. CSharpier, package/metadata checks, and all 24 fast validator tests passed locally.
+The native plugin and Unix cleanup code are inherited unchanged from main; no temporary plugin overlay is required. CSharpier, package/metadata checks, and all 24 fast validator tests passed locally.

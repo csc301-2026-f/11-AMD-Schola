@@ -13,6 +13,12 @@ namespace AMD.Schola
     /// Sensors and actuators are any MonoBehaviour components implementing
     /// <see cref="ISensor"/> or <see cref="IActuator"/>.
     /// </summary>
+    /// <remarks>
+    /// Duplicate <see cref="ISensor.ObservationKey"/> or <see cref="IActuator.ActionKey"/> values
+    /// are allowed but warn. The last component with a given key wins.
+    /// </remarks>
+    [DisallowMultipleComponent]
+    [AddComponentMenu("Schola/Schola Agent")]
     public sealed class ScholaAgent : MonoBehaviour, IAgent
     {
         // Unity cannot serialize interface-typed lists. The field names must not change, so
@@ -49,8 +55,69 @@ namespace AMD.Schola
         }
 
         /// <summary>
-        /// Builds the published observation space from attached sensors (DictSpace of sensor spaces).
+        /// Initialises every assigned sensor and actuator. Call once before the agent is used.
+        /// Warns when the agent has no sensors or no actuators, since its spaces would be empty.
         /// </summary>
+        public void Init()
+        {
+            var sensorCount = 0;
+            foreach (var sensor in Sensors)
+            {
+                if (sensor != null)
+                {
+                    sensorCount++;
+                }
+            }
+
+            var actuatorCount = 0;
+            foreach (var actuator in Actuators)
+            {
+                if (actuator != null)
+                {
+                    actuatorCount++;
+                }
+            }
+
+            if (sensorCount == 0)
+            {
+                Debug.LogWarning(
+                    $"{nameof(ScholaAgent)} '{name}' has no sensors, so its observation space is empty.",
+                    this
+                );
+            }
+
+            if (actuatorCount == 0)
+            {
+                Debug.LogWarning(
+                    $"{nameof(ScholaAgent)} '{name}' has no actuators, so its action space is empty.",
+                    this
+                );
+            }
+
+            foreach (var sensor in Sensors)
+            {
+                if (sensor != null)
+                {
+                    sensor.InitSensor();
+                }
+            }
+
+            foreach (var actuator in Actuators)
+            {
+                if (actuator != null)
+                {
+                    actuator.InitActuator();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Builds the published observation space from attached sensors (DictSpace of sensor spaces).
+        /// Duplicate <see cref="ISensor.ObservationKey"/> values warn and last-write-wins.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">
+        /// A sensor has a blank key or returns a null observation space.
+        /// </exception>
         public Space Define()
         {
             var dictSpace = new DictSpace();
@@ -61,7 +128,22 @@ namespace AMD.Schola
                     continue;
                 }
 
-                dictSpace.Spaces[sensor.ObservationKey] = sensor.GetObservationSpace();
+                var key = RequireKey(sensor.ObservationKey, sensor, nameof(ISensor.ObservationKey));
+                var space =
+                    sensor.GetObservationSpace()
+                    ?? throw new InvalidOperationException(
+                        $"{nameof(ScholaAgent)} '{name}': {Describe(sensor)} returned a null observation space."
+                    );
+
+                if (dictSpace.Spaces.ContainsKey(key))
+                {
+                    Debug.LogWarning(
+                        $"Duplicate observation key '{key}' on {nameof(ScholaAgent)} '{name}'; later sensor overwrites the earlier observation space entry.",
+                        this
+                    );
+                }
+
+                dictSpace.Spaces[key] = space;
             }
 
             return dictSpace;
@@ -71,6 +153,9 @@ namespace AMD.Schola
         /// Builds the published action space from attached actuators (DictSpace of actuator spaces).
         /// Duplicate <see cref="IActuator.ActionKey"/> values warn and last-write-wins.
         /// </summary>
+        /// <exception cref="InvalidOperationException">
+        /// An actuator has a blank key or returns a null action space.
+        /// </exception>
         public Space DefineActionSpace()
         {
             var dictSpace = new DictSpace();
@@ -81,15 +166,22 @@ namespace AMD.Schola
                     continue;
                 }
 
-                if (dictSpace.Spaces.ContainsKey(actuator.ActionKey))
+                var key = RequireKey(actuator.ActionKey, actuator, nameof(IActuator.ActionKey));
+                var space =
+                    actuator.GetActionSpace()
+                    ?? throw new InvalidOperationException(
+                        $"{nameof(ScholaAgent)} '{name}': {Describe(actuator)} returned a null action space."
+                    );
+
+                if (dictSpace.Spaces.ContainsKey(key))
                 {
                     Debug.LogWarning(
-                        $"Duplicate action key '{actuator.ActionKey}' on {nameof(ScholaAgent)} '{name}'; later actuator overwrites the earlier action space entry.",
+                        $"Duplicate action key '{key}' on {nameof(ScholaAgent)} '{name}'; later actuator overwrites the earlier action space entry.",
                         this
                     );
                 }
 
-                dictSpace.Spaces[actuator.ActionKey] = actuator.GetActionSpace();
+                dictSpace.Spaces[key] = space;
             }
 
             return dictSpace;
@@ -97,7 +189,11 @@ namespace AMD.Schola
 
         /// <summary>
         /// Collects current observations from attached sensors into a DictPoint.
+        /// Duplicate keys are resolved last-write-wins without a warning; <see cref="Define"/> warns about them.
         /// </summary>
+        /// <exception cref="InvalidOperationException">
+        /// A sensor has a blank key or returns a null observation.
+        /// </exception>
         public Point Observe()
         {
             var dictPoint = new DictPoint();
@@ -108,7 +204,13 @@ namespace AMD.Schola
                     continue;
                 }
 
-                dictPoint.Points[sensor.ObservationKey] = sensor.CollectObservations();
+                var key = RequireKey(sensor.ObservationKey, sensor, nameof(ISensor.ObservationKey));
+                var point =
+                    sensor.CollectObservations()
+                    ?? throw new InvalidOperationException(
+                        $"{nameof(ScholaAgent)} '{name}': {Describe(sensor)} returned a null observation."
+                    );
+                dictPoint.Points[key] = point;
             }
 
             return dictPoint;
@@ -120,7 +222,8 @@ namespace AMD.Schola
         /// </summary>
         public void ValidateAction(Point action)
         {
-            ValidateAction(action, Actuators);
+            var actuators = EffectiveActuators();
+            ValidateAgainst(action, actuators);
         }
 
         /// <summary>
@@ -129,43 +232,86 @@ namespace AMD.Schola
         /// </summary>
         public void Act(Point action)
         {
-            var actuators = Actuators;
-            ValidateAction(action, actuators);
+            var actuators = EffectiveActuators();
+            ValidateAgainst(action, actuators);
+            ApplyValidated((DictPoint)action, actuators);
+        }
 
-            var dictPoint = (DictPoint)action;
-            foreach (var actuator in actuators)
-            {
-                if (actuator == null)
-                {
-                    continue;
-                }
-
-                actuator.TakeAction(dictPoint.Points[actuator.ActionKey]);
-            }
+        /// <summary>
+        /// Applies an action that already passed <see cref="ValidateAction"/>. Used by the environment
+        /// binder so a step validates each agent once instead of twice.
+        /// </summary>
+        internal void ActValidated(Point action)
+        {
+            ApplyValidated(RequireDictPoint(action), EffectiveActuators());
         }
 
         void OnValidate()
         {
-            var error =
-                FindTypeError<ISensor>(m_Sensors, nameof(Sensors))
-                ?? FindTypeError<IActuator>(m_Actuators, nameof(Actuators));
-            if (error != null)
+            SnapSlots<ISensor>(m_Sensors, nameof(ISensor), nameof(Sensors));
+            SnapSlots<IActuator>(m_Actuators, nameof(IActuator), nameof(Actuators));
+        }
+
+        /// <summary>
+        /// When a GameObject was dragged into a slot, replace it with its single component that
+        /// implements <typeparamref name="T"/>. Ambiguous or unusable slots are left alone with a warning.
+        /// </summary>
+        void SnapSlots<T>(List<MonoBehaviour> slots, string interfaceName, string listName)
+            where T : class
+        {
+            if (slots == null)
             {
-                Debug.LogWarning(error, this);
+                return;
+            }
+
+            for (var i = 0; i < slots.Count; i++)
+            {
+                var component = slots[i];
+                if (component == null || component is T)
+                {
+                    continue;
+                }
+
+                var matches = new List<MonoBehaviour>();
+                foreach (var candidate in component.GetComponents<MonoBehaviour>())
+                {
+                    if (candidate != null && candidate is T)
+                    {
+                        matches.Add(candidate);
+                    }
+                }
+
+                if (matches.Count == 1)
+                {
+                    slots[i] = matches[0];
+                    Debug.Log(
+                        $"{nameof(ScholaAgent)} '{name}' {listName}: replaced '{component.name}' with its {interfaceName} component '{matches[0].GetType().Name}'.",
+                        this
+                    );
+                }
+                else if (matches.Count > 1)
+                {
+                    Debug.LogWarning(
+                        $"{nameof(ScholaAgent)} '{name}' {listName}: '{component.name}' has {matches.Count} components implementing {interfaceName}, so it cannot be replaced automatically. Drag the specific component into the slot instead.",
+                        this
+                    );
+                }
+                else
+                {
+                    Debug.LogWarning(
+                        $"{nameof(ScholaAgent)} '{name}' {listName} has '{component.name}' ({component.GetType().Name}), which does not implement {interfaceName}.",
+                        this
+                    );
+                }
             }
         }
 
-        void ValidateAction(Point action, IReadOnlyList<IActuator> actuators)
+        void ValidateAgainst(Point action, IReadOnlyList<IActuator> actuators)
         {
             var dictPoint = RequireDictPoint(action);
 
             foreach (var actuator in actuators)
             {
-                if (actuator == null)
-                {
-                    continue;
-                }
-
                 if (
                     !dictPoint.Points.TryGetValue(actuator.ActionKey, out var nested)
                     || nested == null
@@ -180,13 +326,68 @@ namespace AMD.Schola
 
             foreach (var actuator in actuators)
             {
+                actuator.ValidateAction(dictPoint.Points[actuator.ActionKey]);
+            }
+        }
+
+        static void ApplyValidated(DictPoint dictPoint, IReadOnlyList<IActuator> actuators)
+        {
+            foreach (var actuator in actuators)
+            {
+                actuator.TakeAction(dictPoint.Points[actuator.ActionKey]);
+            }
+        }
+
+        /// <summary>
+        /// Live actuators with one entry per key, in first-seen order. When keys repeat, the
+        /// last actuator with that key wins, matching <see cref="DefineActionSpace"/>.
+        /// </summary>
+        public IReadOnlyList<IActuator> EffectiveActuators()
+        {
+            var result = new List<IActuator>();
+            var indexByKey = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var actuator in Actuators)
+            {
                 if (actuator == null)
                 {
                     continue;
                 }
 
-                actuator.ValidateAction(dictPoint.Points[actuator.ActionKey]);
+                var key = RequireKey(actuator.ActionKey, actuator, nameof(IActuator.ActionKey));
+                if (indexByKey.TryGetValue(key, out var index))
+                {
+                    result[index] = actuator;
+                }
+                else
+                {
+                    indexByKey.Add(key, result.Count);
+                    result.Add(actuator);
+                }
             }
+
+            return result;
+        }
+
+        string RequireKey(string key, object component, string keyPropertyName)
+        {
+            if (string.IsNullOrWhiteSpace(key))
+            {
+                throw new InvalidOperationException(
+                    $"{nameof(ScholaAgent)} '{name}': {Describe(component)} has an empty {keyPropertyName}. Give it a unique key."
+                );
+            }
+
+            return key;
+        }
+
+        static string Describe(object component)
+        {
+            if (component is UnityEngine.Object unityObject)
+            {
+                return $"'{unityObject.name}' ({component.GetType().Name})";
+            }
+
+            return component == null ? "null" : component.GetType().Name;
         }
 
         List<T> Resolve<T>(List<MonoBehaviour> components, string listName)
@@ -198,7 +399,7 @@ namespace AMD.Schola
                 throw new InvalidOperationException(error);
             }
 
-            var resolved = new List<T>();
+            var resolved = new List<T>(components?.Count ?? 0);
             if (components == null)
             {
                 return resolved;
@@ -286,11 +487,6 @@ namespace AMD.Schola
             var builder = new StringBuilder();
             foreach (var actuator in actuators)
             {
-                if (actuator == null)
-                {
-                    continue;
-                }
-
                 if (builder.Length > 0)
                 {
                     builder.Append(", ");

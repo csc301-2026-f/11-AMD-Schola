@@ -63,6 +63,28 @@ namespace AMD.Schola.Tests.Sensors
         }
 
         [Test]
+        public void ShadowedExternalBodyIsNotExcludedAsSelf()
+        {
+            var wallBody = m_Wall.AddComponent<Rigidbody>();
+            wallBody.useGravity = false;
+            var ownBody = m_Root.AddComponent<Rigidbody>();
+            ownBody.useGravity = false;
+            var external = m_Root.AddComponent<MovementActuator>();
+            external.Body = wallBody;
+            var winner = m_Root.AddComponent<MovementActuator>();
+            winner.Body = ownBody;
+            var agent = m_Root.GetComponent<ScholaAgent>();
+            agent.SetActuators(new IActuator[] { external, winner });
+            Assert.That(Observe().Values[1], Is.EqualTo(.45f).Within(.001));
+            agent.SetActuators(new IActuator[] { winner, external });
+            Assert.That(
+                Observe().Values[0],
+                Is.Zero,
+                "Only the effective actuator owns the external body."
+            );
+        }
+
+        [Test]
         public void LayersTriggersAndTagsAreExplicit()
         {
             m_Wall.layer = 2;

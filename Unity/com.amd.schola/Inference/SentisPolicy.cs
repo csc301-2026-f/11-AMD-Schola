@@ -17,7 +17,6 @@ namespace AMD.Schola
     /// match the model's input and output names. Supports <see cref="BoxSpace"/> observations
     /// and Box, Discrete, MultiDiscrete, or MultiBinary actions, one agent per call. Box actions are clamped to the
     /// action space's bounds, matching how they were clipped during training.
-    /// Claude Opus 5.5 was used to help create this class
     /// </remarks>
     public sealed class SentisPolicy : IPolicy, IDisposable
     {

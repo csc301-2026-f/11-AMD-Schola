@@ -41,7 +41,9 @@ jobs:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
+          cliVersion: v0.1.77
           projectPath: GraphicsTestProject
           unityVersion: 6000.3.24f1
           testMode: editmode

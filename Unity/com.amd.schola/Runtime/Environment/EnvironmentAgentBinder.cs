@@ -91,7 +91,10 @@ namespace AMD.Schola
         readonly HashSet<string> m_Active = new HashSet<string>();
         public bool RequiresPhysicsStepping =>
             m_Bound.Values.Any(agent =>
-                agent.Actuators.OfType<IPhysicsActuator>().Any(actuator => actuator.Body != null)
+                agent
+                    .EffectiveActuators()
+                    .OfType<IPhysicsActuator>()
+                    .Any(actuator => actuator.Body != null)
             );
         public PhysicsScene PhysicsScene => m_Host.gameObject.scene.GetPhysicsScene();
         public IReadOnlyCollection<Rigidbody> PhysicsBodies => m_Bodies.Keys;
@@ -149,21 +152,7 @@ namespace AMD.Schola
 
             foreach (var agent in m_Bound.Values)
             {
-                foreach (var sensor in agent.Sensors)
-                {
-                    if (sensor != null)
-                    {
-                        sensor.InitSensor();
-                    }
-                }
-
-                foreach (var actuator in agent.Actuators)
-                {
-                    if (actuator != null)
-                    {
-                        actuator.InitActuator();
-                    }
-                }
+                agent.Init();
             }
 
             SnapshotPoses();
@@ -236,7 +225,7 @@ namespace AMD.Schola
         {
             ValidateActions(actions, ownerTypeName);
             foreach (var pair in actions)
-                m_Bound[pair.Key].Act(pair.Value);
+                m_Bound[pair.Key].ActValidated(pair.Value);
             return CollectStates(actions);
         }
 
@@ -263,16 +252,16 @@ namespace AMD.Schola
 
         public void ApplyActions(IReadOnlyDictionary<string, Point> actions, string ownerTypeName)
         {
-            ValidateActions(actions, ownerTypeName);
+            // TrainingBatchSession validates every environment before any actions are applied.
             SetActiveAgents(actions.Keys);
             foreach (var pair in actions)
-                m_Bound[pair.Key].Act(pair.Value);
+                m_Bound[pair.Key].ActValidated(pair.Value);
         }
 
         public void ApplyPhysics(float deltaTime)
         {
             foreach (var id in m_Active)
-            foreach (var actuator in m_Bound[id].Actuators.OfType<IPhysicsActuator>())
+            foreach (var actuator in m_Bound[id].EffectiveActuators().OfType<IPhysicsActuator>())
                 actuator.ApplyPhysics(deltaTime);
         }
 
@@ -323,7 +312,11 @@ namespace AMD.Schola
                 {
                     m_Frozen.Add(body, BodySnapshot.Capture(body));
                     body.isKinematic = true;
-                    foreach (var actuator in m_Bound[pair.Key].Actuators.OfType<IPhysicsActuator>())
+                    foreach (
+                        var actuator in m_Bound[pair.Key]
+                            .EffectiveActuators()
+                            .OfType<IPhysicsActuator>()
+                    )
                         actuator.ClearPhysicsAction();
                 }
             }
@@ -336,7 +329,7 @@ namespace AMD.Schola
             m_Frozen.Clear();
             m_Active.Clear();
             foreach (var agent in m_Bound.Values)
-            foreach (var actuator in agent.Actuators.OfType<IPhysicsActuator>())
+            foreach (var actuator in agent.EffectiveActuators().OfType<IPhysicsActuator>())
                 actuator.ClearPhysicsAction();
         }
 
@@ -351,7 +344,7 @@ namespace AMD.Schola
                     pair.Value.GetComponentsInChildren<Rigidbody>(true)
                         .Where(body => body.GetComponentInParent<ScholaAgent>() == pair.Value)
                 );
-                foreach (var actuator in pair.Value.Actuators.OfType<IPhysicsActuator>())
+                foreach (var actuator in pair.Value.EffectiveActuators().OfType<IPhysicsActuator>())
                     if (actuator.Body != null)
                         bodies.Add(actuator.Body);
                 m_AgentBodies.Add(pair.Key, bodies);
@@ -524,7 +517,7 @@ namespace AMD.Schola
                 }
 
                 // Actuators may be bound to parent or sibling objects, not only descendants.
-                foreach (var actuator in agent.Actuators)
+                foreach (var actuator in agent.EffectiveActuators())
                 {
                     if (actuator is Component component)
                     {

@@ -45,6 +45,15 @@ namespace AMD.Schola
                 return false;
             }
 
+            // Sensors and actuators must be initialised before their spaces are read.
+            foreach (var agent in agentCopy)
+            {
+                if (agent is ScholaAgent scholaAgent)
+                {
+                    scholaAgent.Init();
+                }
+            }
+
             // All agents share one policy, so the first agent's spaces stand for all of them.
             var definition = new InteractionDefinition(
                 agentCopy[0].Define(),
@@ -116,7 +125,10 @@ namespace AMD.Schola
             // 3. Hand each agent the action that was chosen for it.
             for (var i = 0; i < m_Agents.Count; i++)
             {
-                m_Agents[i].Act(actions[i]);
+                if (m_Agents[i] is ScholaAgent scholaAgent)
+                    scholaAgent.ActValidated(actions[i]);
+                else
+                    m_Agents[i].Act(actions[i]);
             }
 
             return true;

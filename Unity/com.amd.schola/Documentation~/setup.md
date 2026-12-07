@@ -6,7 +6,7 @@ Import **Training Demo** to use the training and ONNX inference scenes. Both sce
 
 - Unity **6000.3.24f1** (Unity 6.3); a new **3D Built-In Render Pipeline** project is the baseline. URP/HDRP users must supply compatible materials.
 - Git for cloning/Git installation. Python **3.10–3.12** for training/export only.
-- Package Manager resolves `com.unity.ai.inference` **2.6.1** and the declared test framework dependency. No Unreal installation or native Unity gRPC library is needed.
+- Package Manager resolves `com.unity.ai.inference` **2.6.1** and the declared test framework dependency. No Unreal installation is needed. Editor training uses the bundled native gRPC plugin for Windows x64, Linux x64, and macOS x64/ARM64; ONNX inference does not require that training plugin.
 - CPU inference is the default; no GPU is required. See [validation.md](validation.md) for tested results and remaining limits.
 
 ## Install and import
@@ -38,6 +38,21 @@ python -m pip install -e "./Resources/python[sb3]"
 ```
 
 Use your installed Python 3.10–3.12 executable if the Windows `py` launcher is unavailable. If activation is restricted, invoke `.venv/Scripts/python.exe` and `.venv/Scripts/schola.exe` directly.
+
+On macOS/Linux, create the environment using your installed Python 3.10–3.12:
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -e "./Resources/python[sb3]"
+.venv/bin/schola unity train --port 8000 --seed 0 --timesteps 10000 --checkpoint ckpt/unity_ppo --export-onnx
+```
+
+Run the final command after entering Play Mode. For automatic **Run Script On Play**,
+set **Custom Python Path** to the absolute `.venv/bin/python` path. **System PATH
+Python Env** uses `python3` on macOS/Linux and `python` on Windows; an Editor
+opened from a desktop launcher may have a different PATH from your terminal.
+The bundled universal macOS plugin supports native Apple Silicon Unity. Restart
+the Editor after updating native plugins.
 
 Open `Training Demo/Scenes/ScholaTrainingDemo.unity`. Enable **Run In Background** in Player settings, wait for compilation to finish, then enter Play Mode. The scene waits for Python actions. Run:
 
@@ -90,6 +105,8 @@ The agent's Sensors and Actuators lists accept any MonoBehaviour that implements
 - A sensor provides an `ObservationKey`, an observation `Space`, and a `Point` for each step.
 - An actuator provides an `ActionKey`, an action `Space`, `ValidateAction`, and `TakeAction`.
 - `ValidateAction` must throw `ArgumentException` for a bad payload and must not change the scene. The agent validates every actuator before any of them acts, so one bad payload moves nothing.
+- Keys must be non-blank. A blank key throws `InvalidOperationException` that names the component. If two components share a key, the agent logs a warning and the last one in the list wins.
+- Each agent calls `Init()` before its spaces are read, which initialises all sensors and actuators. The agent logs a warning if it has no sensors or no actuators.
 
 ```csharp
 using AMD.Schola;
@@ -114,7 +131,9 @@ public sealed class HealthSensor : MonoBehaviour, ISensor
 }
 ```
 
-Drag the component into the agent's Sensors list. When you drop a GameObject that has several components, Unity picks the first one, so drag the component itself from its Inspector header. A component in the wrong list logs a warning in the Editor and throws when the agent runs.
+Drag the component into the agent's Sensors list. If you drop a GameObject that has exactly one sensor (or actuator) component, the list replaces it with that component automatically. If the GameObject has several, the list keeps the GameObject and logs a warning, so drag the specific component from its Inspector header instead. A component in the wrong list logs a warning in the Editor and throws when the agent runs.
+
+`PositionSensor` and `TranslateActuator` have a `Coordinates` option. `World` (the default) uses `transform.position`. `Local` uses `transform.localPosition`, which is relative to the parent. When you place several copies of an environment prefab in a grid, use `Local` so each copy sees and moves relative to its own root rather than the scene origin.
 
 Only one controller may send actions to an agent. Disable the gRPC Training Server when using Policy Runner. Transform movement does not provide collision response or advance Rigidbody physics. Use a physics-aware stepper/actuator for physics tasks. Changing only the render mesh preserves the observation/action contract; changing units, bounds, coordinate conventions, rewards, or reset logic changes the learning problem.
 

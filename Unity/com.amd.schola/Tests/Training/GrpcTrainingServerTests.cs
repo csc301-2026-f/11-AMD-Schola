@@ -45,20 +45,6 @@ namespace AMD.Schola.Tests.Training
             field.SetValue(target, value);
         }
 
-        static void AssumeNativeGrpcLoads()
-        {
-            if (
-                RuntimeInformation.IsOSPlatform(OSPlatform.OSX)
-                && RuntimeInformation.ProcessArchitecture == Architecture.Arm64
-            )
-            {
-                Assert.Ignore(
-                    "Grpc.Core 2.46.6 ships osx-x64 only; run the Editor under Rosetta "
-                        + "or use a linux/windows CI host for native GymService tests."
-                );
-            }
-        }
-
         static T Exchange<T>(
             GrpcTrainingServer server,
             Func<global::Schola.GymService.GymServiceClient, AsyncUnaryCall<T>> call
@@ -104,9 +90,82 @@ namespace AMD.Schola.Tests.Training
             ((System.Collections.ICollection)RequestQueue(server)).Count;
 
         [Test]
+        public void NativeLoadFailuresExplainRepairAndArm64Fallback()
+        {
+            var describe = typeof(GrpcTrainingServer).GetMethod(
+                "StartupErrorMessage",
+                BindingFlags.Static | BindingFlags.NonPublic
+            );
+            foreach (
+                var failure in new Exception[]
+                {
+                    new DllNotFoundException("missing native plugin"),
+                    new BadImageFormatException("wrong architecture"),
+                    new EntryPointNotFoundException("incompatible ABI"),
+                }
+            )
+            {
+                var wrapped = new TypeInitializationException("NativeExtension", failure);
+                var message = (string)describe.Invoke(null, new object[] { wrapped });
+                Assert.That(message, Does.Contain("native gRPC plugin is missing or incompatible"));
+                Assert.That(message, Does.Contain("restart Unity"));
+                Assert.That(message, Does.Contain(failure.Message));
+                if (
+                    RuntimeInformation.IsOSPlatform(OSPlatform.OSX)
+                    && RuntimeInformation.ProcessArchitecture == Architecture.Arm64
+                )
+                    Assert.That(message, Does.Contain("Rosetta"));
+            }
+            var unrelated = new TypeInitializationException(
+                "Task",
+                new InvalidOperationException("task setup failed")
+            );
+            Assert.That(
+                describe.Invoke(null, new object[] { unrelated }),
+                Is.EqualTo("task setup failed")
+            );
+        }
+
+        [Test]
+        public void AutomaticTrainerLaunchFailureKeepsServerAvailableForManualConnection()
+        {
+            var go = new GameObject("GrpcMissingPython");
+            var environment = go.AddComponent<SingleAgentEnvironment>();
+            environment.SetAgent(AddTranslateAgent(go, "Agent", "position"));
+            var server = go.AddComponent<GrpcTrainingServer>();
+            SetSerializedField(server, "m_Port", 0);
+            server.RunScriptOnPlay = true;
+            server.ScriptSettings.EnvType = PythonEnvironmentType.CustomPythonPath;
+            server.ScriptSettings.CustomPythonPath = Path.Combine(
+                Path.GetTempPath(),
+                Guid.NewGuid().ToString("N"),
+                "missing-python"
+            );
+            try
+            {
+                LogAssert.Expect(LogType.Error, new Regex("LaunchableScript: Could not launch"));
+                LogAssert.Expect(LogType.Error, new Regex("trainer could not start"));
+                server.StartServer();
+                Assert.That(server.IsRunning, Is.True);
+                Assert.That(server.IsScriptRunning, Is.False);
+                Assert.That(server.LastConnectionError, Does.Contain("connect a trainer manually"));
+                var response = Exchange(
+                    server,
+                    client =>
+                        client.StartGymConnectorAsync(new global::Schola.GymConnectorStartRequest())
+                );
+                Assert.That(response, Is.Not.Null);
+            }
+            finally
+            {
+                server.StopServer();
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
         public void StartServer_UsesAdmissionLockAndAcceptsAWaitingTrainer()
         {
-            AssumeNativeGrpcLoads();
             var go = new GameObject("GrpcStartupRace");
             var server = go.AddComponent<GrpcTrainingServer>();
             var ready = new ManualResetEventSlim();
@@ -197,7 +256,6 @@ namespace AMD.Schola.Tests.Training
         [TestCase(8)]
         public void StopServer_CancelsQueuedRpcsPromptlyAndAllowsSamePortRestart(int count)
         {
-            AssumeNativeGrpcLoads();
             var go = new GameObject("GrpcPendingShutdown");
             var server = go.AddComponent<GrpcTrainingServer>();
             Channel channel = null;
@@ -293,7 +351,6 @@ namespace AMD.Schola.Tests.Training
         [Test]
         public void StopServer_ForceClosesAnOutstandingHandlerAndReleasesItsPort()
         {
-            AssumeNativeGrpcLoads();
             var go = new GameObject("GrpcForcedShutdown");
             var server = go.AddComponent<GrpcTrainingServer>();
             var entered = new ManualResetEventSlim();
@@ -413,7 +470,6 @@ namespace AMD.Schola.Tests.Training
             bool cancelReply
         )
         {
-            AssumeNativeGrpcLoads();
             var go = new GameObject("GrpcCancelledWork");
             var server = go.AddComponent<GrpcTrainingServer>();
             try
@@ -463,7 +519,6 @@ namespace AMD.Schola.Tests.Training
         [TestCase(3)]
         public void StartServer_OccupiedPortCleansUpAndAllowsRetry(int attempts)
         {
-            AssumeNativeGrpcLoads();
             var go = new GameObject("GrpcOccupiedPort");
             var server = go.AddComponent<GrpcTrainingServer>();
             var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -644,7 +699,6 @@ namespace AMD.Schola.Tests.Training
             int mode
         )
         {
-            AssumeNativeGrpcLoads();
             var go = new GameObject("GrpcBatch");
             var server = go.AddComponent<GrpcTrainingServer>();
             var environments = new RecordingEnvironment[count];
@@ -748,7 +802,6 @@ namespace AMD.Schola.Tests.Training
         [Test]
         public void GymService_RejectsInvalidBatchBeforeSteppingAnyEnvironment()
         {
-            AssumeNativeGrpcLoads();
             var go = new GameObject("GrpcBatchValidation");
             var server = go.AddComponent<GrpcTrainingServer>();
             var a = new RecordingEnvironment(1, 1);
@@ -816,7 +869,6 @@ namespace AMD.Schola.Tests.Training
         [Test]
         public void StartServer_UsesOrderedInspectorListBeforeTheSingleEnvironmentFallback()
         {
-            AssumeNativeGrpcLoads();
             var root = new GameObject("GrpcOrderedList");
             var server = root.AddComponent<GrpcTrainingServer>();
             try
@@ -890,7 +942,6 @@ namespace AMD.Schola.Tests.Training
 
         static string DefinitionIds(GrpcTrainingServer server)
         {
-            AssumeNativeGrpcLoads();
             Exchange(
                 server,
                 client =>
@@ -957,8 +1008,6 @@ namespace AMD.Schola.Tests.Training
         [Test]
         public void StartServer_UnassignedUsesTheEnvironmentAndAgentsOnItsGameObject()
         {
-            AssumeNativeGrpcLoads();
-
             var go = new GameObject("GrpcResolveOwn");
             var agent = AddTranslateAgent(go, "Agent", "position");
             go.AddComponent<SingleAgentEnvironment>().SetAgent(agent);
@@ -994,8 +1043,6 @@ namespace AMD.Schola.Tests.Training
         [Test]
         public void StartServer_UsesAssignedEnvironmentBeforeTheOneOnItsGameObject()
         {
-            AssumeNativeGrpcLoads();
-
             var go = new GameObject("GrpcResolveAssigned");
             var other = new GameObject("GrpcAssignedEnvironment");
             go.AddComponent<MultiAgentEnvironment>()
@@ -1052,8 +1099,6 @@ namespace AMD.Schola.Tests.Training
         [Test]
         public void StartServer_ServesMultiAgentEnvironmentOverGymService()
         {
-            AssumeNativeGrpcLoads();
-
             var go = new GameObject("GrpcMultiAgentDefinition");
             var agentA = AddTranslateAgent(go, "A", "position");
             var agentB = AddTranslateAgent(go, "B", "position");
@@ -1096,8 +1141,6 @@ namespace AMD.Schola.Tests.Training
         [Test]
         public void StartStop_DefinitionResetAndStep_OverLoopbackGymService()
         {
-            AssumeNativeGrpcLoads();
-
             var go = new GameObject("GrpcLoopback");
             var agent = AddTranslateAgent(go, "Agent", "position");
             var environment = go.AddComponent<SingleAgentEnvironment>();
@@ -1109,7 +1152,7 @@ namespace AMD.Schola.Tests.Training
                 {
                     server.StartServer(environment.AsTrainingEnvironment(), 0);
                 }
-                // Every Editor platform except osx-arm64 ships a native library, so a load
+                // Every supported Editor architecture ships a native library, so a load
                 // failure is a packaging bug rather than a reason to skip.
                 catch (DllNotFoundException error)
                 {

@@ -13,6 +13,7 @@ namespace AMD.Schola
     /// Python. Assign the agents and the model in the Inspector and enter Play Mode. Every N
     /// frames it runs one observe, think, act cycle through a <see cref="SimpleStepper"/>.
     /// </summary>
+    [AddComponentMenu("Schola/Policy Runner")]
     public sealed class PolicyRunner : MonoBehaviour
     {
         [SerializeField]
@@ -110,7 +111,11 @@ namespace AMD.Schola
                 foreach (var actuator in m_PhysicsActuators)
                 {
                     // A removed agent must not keep driving its surviving Rigidbody.
-                    if (m_Agents.Any(a => a != null && a.Actuators.Contains((IActuator)actuator)))
+                    if (
+                        m_Agents.Any(a =>
+                            a != null && a.EffectiveActuators().Contains((IActuator)actuator)
+                        )
+                    )
                         actuator.ApplyPhysics(Time.fixedDeltaTime);
                     else
                         actuator.ClearPhysicsAction();
@@ -184,7 +189,7 @@ namespace AMD.Schola
             {
                 var physicsActuators = m_Agents
                     .Where(a => a != null)
-                    .SelectMany(a => a.Actuators)
+                    .SelectMany(a => a.EffectiveActuators())
                     .OfType<IPhysicsActuator>()
                     .Distinct()
                     .ToArray();
@@ -200,13 +205,6 @@ namespace AMD.Schola
                         this
                     );
                 m_PhysicsActuators = physicsActuators;
-                foreach (var agent in m_Agents.Where(a => a != null))
-                {
-                    foreach (var sensor in agent.Sensors)
-                        sensor?.InitSensor();
-                    foreach (var actuator in agent.Actuators)
-                        actuator?.InitActuator();
-                }
                 m_RunningPhysics = m_PhysicsStepping;
             }
             catch (Exception error)

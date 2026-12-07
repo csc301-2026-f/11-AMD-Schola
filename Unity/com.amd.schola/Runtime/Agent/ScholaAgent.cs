@@ -29,6 +29,8 @@ namespace AMD.Schola
         [SerializeField, Tooltip("Components implementing IActuator.")]
         List<MonoBehaviour> m_Actuators = new List<MonoBehaviour>();
 
+        internal int ConfigurationVersion { get; private set; }
+
         /// <summary>
         /// Assigned sensors in order. Empty or destroyed slots are <c>null</c>.
         /// </summary>
@@ -46,12 +48,14 @@ namespace AMD.Schola
         public void SetSensors(IEnumerable<ISensor> sensors)
         {
             m_Sensors = ToComponents(sensors, nameof(sensors));
+            ConfigurationVersion++;
         }
 
         /// <exception cref="ArgumentException">An actuator is not a MonoBehaviour.</exception>
         public void SetActuators(IEnumerable<IActuator> actuators)
         {
             m_Actuators = ToComponents(actuators, nameof(actuators));
+            ConfigurationVersion++;
         }
 
         /// <summary>
@@ -248,6 +252,11 @@ namespace AMD.Schola
 
         void OnValidate()
         {
+            if (!Application.isPlaying)
+            {
+                ConfigurationVersion++;
+            }
+
             SnapSlots<ISensor>(m_Sensors, nameof(ISensor), nameof(Sensors));
             SnapSlots<IActuator>(m_Actuators, nameof(IActuator), nameof(Actuators));
         }

@@ -212,6 +212,25 @@ namespace AMD.Schola.Tests.Agent
         }
 
         [Test]
+        public void EmptyObservationOrActionKey_ThrowsClearError()
+        {
+            var agentGo = new GameObject("AgentEmptyKeys");
+            agentGo.transform.SetParent(m_Root.transform);
+            var sensor = agentGo.AddComponent<PositionSensor>();
+            sensor.ObservationKey = "";
+            var actuator = agentGo.AddComponent<TranslateActuator>();
+            actuator.ActionKey = null;
+            var agent = agentGo.AddComponent<ScholaAgent>();
+            agent.SetSensors(new ISensor[] { sensor });
+            agent.SetActuators(new IActuator[] { actuator });
+
+            Assert.Throws<InvalidOperationException>(() => agent.Define());
+            Assert.Throws<InvalidOperationException>(() => agent.Observe());
+            Assert.Throws<InvalidOperationException>(() => agent.DefineActionSpace());
+            Assert.Throws<InvalidOperationException>(() => agent.Act(new DictPoint()));
+        }
+
+        [Test]
         public void Init_InitialisesEverySensorAndActuator()
         {
             var agent = CreateAgent(out var sensor, out var actuator);

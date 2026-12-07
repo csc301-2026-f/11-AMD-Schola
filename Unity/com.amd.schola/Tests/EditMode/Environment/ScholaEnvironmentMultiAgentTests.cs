@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using System.Text.RegularExpressions;
 using AMD.Schola;
 using NUnit.Framework;
@@ -130,7 +131,7 @@ namespace AMD.Schola.Tests.Environment
             m_Environment.Step(MoveBoth());
             m_StatusA.Terminated = true;
 
-            var initial = m_Environment.Reset();
+            var initial = m_Environment.ResetEnvironment();
 
             Assert.That(initial[AgentAId], Is.InstanceOf<InitialAgentState>());
             Assert.That(initial[AgentAId], Is.Not.InstanceOf<AgentState>());
@@ -152,9 +153,23 @@ namespace AMD.Schola.Tests.Environment
         }
 
         [Test]
-        public void Reset_BeforeInitialize_ReturnsNoStates()
+        public void Reset_BeforeInitialize_Throws()
         {
-            Assert.That(m_Environment.Reset(), Is.Empty);
+            Assert.Throws<InvalidOperationException>(() => m_Environment.ResetEnvironment());
+            Assert.Throws<InvalidOperationException>(() =>
+                m_Environment.AsTrainingEnvironment().Reset()
+            );
+        }
+
+        [Test]
+        public void MultiAgentEnvironment_HasNoUnityResetMessage()
+        {
+            var unityReset = typeof(MultiAgentEnvironment).GetMethod(
+                "Reset",
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic
+            );
+
+            Assert.That(unityReset, Is.Null);
         }
 
         [Test]
@@ -453,6 +468,252 @@ namespace AMD.Schola.Tests.Environment
             );
 
             Assert.Throws<InvalidOperationException>(() => m_Environment.Initialize());
+        }
+
+        [Test]
+        public void SetAgent_BlankId_DoesNotOverwriteExistingBlankSlot()
+        {
+            m_Environment.SetAgents(new[] { new KeyValuePair<string, ScholaAgent>("", m_AgentA) });
+
+            m_Environment.SetAgent("", m_AgentB);
+
+            var definitions = m_Environment.Initialize();
+            Assert.That(definitions.Keys, Is.EquivalentTo(new[] { "AgentA", "AgentB" }));
+        }
+
+        [Test]
+        public void RemoveAgent_BlankId_ReturnsFalseAndLeavesBlankSlotsIntact()
+        {
+            m_Environment.SetAgents(new[] { new KeyValuePair<string, ScholaAgent>("", m_AgentA) });
+
+            Assert.That(m_Environment.RemoveAgent(""), Is.False);
+            Assert.That(m_Environment.RemoveAgent(" "), Is.False);
+            Assert.That(m_Environment.RemoveAgent(null), Is.False);
+
+            var definitions = m_Environment.Initialize();
+            Assert.That(definitions.Keys, Is.EquivalentTo(new[] { "AgentA" }));
+        }
+
+        [Test]
+        public void Initialize_BlankAgentNameWithBlankId_Throws()
+        {
+            m_AgentA.gameObject.name = "   ";
+            m_Environment.SetAgents(
+                new[] { new KeyValuePair<string, ScholaAgent>(null, m_AgentA) }
+            );
+
+            Assert.Throws<InvalidOperationException>(() => m_Environment.Initialize());
+        }
+
+        [Test]
+        public void Initialize_AutoCollect_StopsAtNestedEnvironment()
+        {
+            var nestedRoot = new GameObject("NestedEnvironment");
+            nestedRoot.transform.SetParent(m_Root.transform);
+            nestedRoot.AddComponent<SingleAgentEnvironment>();
+            var nestedAgent = CreateAgent("NestedAgent", Vector3.zero, out _, out _);
+            nestedAgent.transform.SetParent(nestedRoot.transform);
+            m_Environment.ClearAgents();
+
+            var definitions = m_Environment.Initialize();
+
+            Assert.That(definitions.Keys, Is.EquivalentTo(new[] { "AgentA", "AgentB" }));
+        }
+
+        [Test]
+        public void Step_DestroyedAgent_ThrowsInvalidOperationExceptionWithoutMovingOthers()
+        {
+            m_Environment.Initialize();
+            var beforeA = m_AgentA.transform.position;
+            UnityEngine.Object.DestroyImmediate(m_AgentB);
+
+            Assert.Throws<InvalidOperationException>(() => m_Environment.Step(MoveBoth()));
+            AssertPosition(m_AgentA.transform.position, beforeA);
+        }
+
+        [Test]
+        public void Step_AllHooksRunBeforeAnyAgentObserves()
+        {
+            var sharedTarget = new GameObject("SharedTarget");
+            sharedTarget.transform.SetParent(m_Root.transform);
+            sharedTarget.transform.position = Vector3.zero;
+
+            var targetSensor = sharedTarget.AddComponent<PositionSensor>();
+            targetSensor.ObservationKey = "shared_target";
+            m_AgentA.SetSensors(
+                new ISensor[] { m_AgentA.GetComponent<PositionSensor>(), targetSensor }
+            );
+
+            UnityEngine.Object.DestroyImmediate(m_RewardB);
+            var mutatingReward = m_AgentB.gameObject.AddComponent<MutatingReward>();
+            mutatingReward.Target = sharedTarget.transform;
+            mutatingReward.NewPosition = new Vector3(9f, 0f, 0f);
+
+            m_Environment.Initialize();
+
+            var states = m_Environment.Step(ZeroActions());
+
+            var obsA = (DictPoint)states[AgentAId].Observations;
+            var targetBox = (BoxPoint)obsA.Points["shared_target"];
+            Assert.That(
+                targetBox.Values[0],
+                Is.EqualTo(9f).Within(ScholaEnvironmentTestFixture.Tolerance)
+            );
+        }
+
+        /// <summary>Test-only <see cref="IReward"/> that mutates a transform during ComputeReward.</summary>
+        public sealed class MutatingReward : MonoBehaviour, IReward
+        {
+            public Transform Target;
+            public Vector3 NewPosition;
+
+            public void OnEpisodeReset() { }
+
+            public float ComputeReward()
+            {
+                Target.position = NewPosition;
+                return 0f;
+            }
+        }
+
+        public sealed class EnvironmentTaskHooks
+            : MonoBehaviour,
+                IAgentReward,
+                IAgentEpisodeStatus,
+                IEnvironmentStepHook,
+                ISeedable,
+                IEnvironmentOptions,
+                IAgentInfoProvider
+        {
+            public int Resets;
+            public int StepHooks;
+            public int? SeedReceived;
+            public IReadOnlyDictionary<string, string> OptionsReceived;
+
+            public void OnSeed(int seed) => SeedReceived = seed;
+
+            public void OnSetOptions(IReadOnlyDictionary<string, string> options) =>
+                OptionsReceived = options;
+
+            public void OnEpisodeReset() => Resets++;
+
+            public void OnAfterActions() => StepHooks++;
+
+            public float ComputeReward(string agentId, ScholaAgent agent) =>
+                agentId == AgentAId ? 1.25f : -0.5f;
+
+            public void GetStatus(
+                string agentId,
+                ScholaAgent agent,
+                out bool terminated,
+                out bool truncated
+            )
+            {
+                terminated = agentId == AgentAId;
+                truncated = agentId == AgentBId;
+            }
+
+            public void CollectInfo(
+                string agentId,
+                ScholaAgent agent,
+                IDictionary<string, string> info
+            )
+            {
+                info["owner"] = agentId;
+            }
+        }
+
+        public sealed class ResettableSensor : MonoBehaviour, ISensor, IEpisodeResettable
+        {
+            public int Resets;
+            public string ObservationKey => ScholaEnvironmentTestFixture.PositionKey;
+
+            public void InitSensor() { }
+
+            public void OnEpisodeReset() => Resets++;
+
+            public Space GetObservationSpace() =>
+                new BoxSpace { Dimensions = { new BoxSpaceDimension() } };
+
+            public Point CollectObservations() => new BoxPoint { Values = { Resets } };
+        }
+
+        public sealed class ResettableActuator : MonoBehaviour, IActuator, IEpisodeResettable
+        {
+            public int Resets;
+            public string ActionKey => ScholaEnvironmentTestFixture.TranslateKey;
+
+            public void InitActuator() { }
+
+            public void OnEpisodeReset() => Resets++;
+
+            public Space GetActionSpace() =>
+                new BoxSpace { Dimensions = { new BoxSpaceDimension() } };
+
+            public void ValidateAction(Point action) { }
+
+            public void TakeAction(Point action) { }
+        }
+
+        [Test]
+        public void Agents_ReturnsRegisteredSlotsInOrder()
+        {
+            var slots = m_Environment.Agents;
+
+            Assert.That(slots, Has.Count.EqualTo(2));
+            Assert.That(slots[0].Key, Is.EqualTo(AgentAId));
+            Assert.That(slots[0].Value, Is.SameAs(m_AgentA));
+            Assert.That(slots[1].Key, Is.EqualTo(AgentBId));
+            Assert.That(slots[1].Value, Is.SameAs(m_AgentB));
+        }
+
+        [Test]
+        public void EnvironmentLevelHooks_HandleRewardsStatusStepSeedOptionsAndInfo()
+        {
+            UnityEngine.Object.DestroyImmediate(m_RewardA);
+            UnityEngine.Object.DestroyImmediate(m_RewardB);
+            UnityEngine.Object.DestroyImmediate(m_StatusA);
+            UnityEngine.Object.DestroyImmediate(m_StatusB);
+            var hooks = m_Root.AddComponent<EnvironmentTaskHooks>();
+
+            m_Environment.Initialize();
+            m_Environment.Seed(99);
+            m_Environment.SetOptions(new Dictionary<string, string> { ["stage"] = "2" });
+
+            var initial = m_Environment.ResetEnvironment();
+            Assert.That(hooks.SeedReceived, Is.EqualTo(99));
+            Assert.That(hooks.OptionsReceived["stage"], Is.EqualTo("2"));
+            Assert.That(hooks.Resets, Is.EqualTo(1));
+            Assert.That(initial[AgentAId].Info["owner"], Is.EqualTo(AgentAId));
+            Assert.That(initial[AgentBId].Info["owner"], Is.EqualTo(AgentBId));
+
+            var states = m_Environment.Step(MoveBoth());
+            Assert.That(hooks.StepHooks, Is.EqualTo(1));
+            Assert.That(states[AgentAId].Reward, Is.EqualTo(1.25f));
+            Assert.That(states[AgentAId].Terminated, Is.True);
+            Assert.That(states[AgentAId].Truncated, Is.False);
+            Assert.That(states[AgentAId].Info["owner"], Is.EqualTo(AgentAId));
+            Assert.That(states[AgentBId].Reward, Is.EqualTo(-0.5f));
+            Assert.That(states[AgentBId].Terminated, Is.False);
+            Assert.That(states[AgentBId].Truncated, Is.True);
+            Assert.That(states[AgentBId].Info["owner"], Is.EqualTo(AgentBId));
+        }
+
+        [Test]
+        public void Reset_NotifiesResettableSensorAndActuator()
+        {
+            var sensor = m_AgentA.gameObject.AddComponent<ResettableSensor>();
+            var actuator = m_AgentA.gameObject.AddComponent<ResettableActuator>();
+            m_AgentA.SetSensors(new ISensor[] { sensor });
+            m_AgentA.SetActuators(new IActuator[] { actuator });
+            m_Environment.Initialize();
+
+            var initial = m_Environment.ResetEnvironment();
+
+            Assert.That(sensor.Resets, Is.EqualTo(1));
+            Assert.That(actuator.Resets, Is.EqualTo(1));
+            var obs = (DictPoint)initial[AgentAId].Observations;
+            Assert.That(((BoxPoint)obs.Points[sensor.ObservationKey]).Values[0], Is.EqualTo(1f));
         }
 
         /// <summary>Test-only <see cref="IReward"/> that counts how often it is asked.</summary>

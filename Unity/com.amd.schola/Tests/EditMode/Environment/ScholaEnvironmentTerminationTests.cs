@@ -54,5 +54,21 @@ namespace AMD.Schola.Tests.Environment
             Assert.That(state.Truncated, Is.True, "Truncated must be independently settable");
             Assert.That(state.Terminated, Is.False, "Setting truncated must not force terminated");
         }
+
+        [Test]
+        public void Step_MultipleStatusHooks_AreCombinedWithLogicalOr()
+        {
+            m_Fixture.Status.Terminated = true;
+            m_Fixture.Status.Truncated = false;
+            var second =
+                m_Fixture.AgentGo.AddComponent<ScholaEnvironmentTestFixture.ScriptedEpisodeStatus>();
+            second.Terminated = false;
+            second.Truncated = true;
+
+            var state = m_Fixture.Step(m_Fixture.TranslateAction(0.1f));
+
+            Assert.That(state.Terminated, Is.True);
+            Assert.That(state.Truncated, Is.True);
+        }
     }
 }

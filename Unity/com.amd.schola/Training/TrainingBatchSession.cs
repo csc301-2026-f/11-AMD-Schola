@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using UnityEngine;
 
 namespace AMD.Schola.Training
 {
@@ -160,6 +161,7 @@ namespace AMD.Schola.Training
             catch (Exception error)
             {
                 m_NeedsReset = true;
+                Debug.LogException(error);
                 return new TrainingResponse { ok = false, error = error.Message };
             }
         }

@@ -87,21 +87,7 @@ namespace AMD.Schola
 
             foreach (var agent in m_Bound.Values)
             {
-                foreach (var sensor in agent.Sensors)
-                {
-                    if (sensor != null)
-                    {
-                        sensor.InitSensor();
-                    }
-                }
-
-                foreach (var actuator in agent.Actuators)
-                {
-                    if (actuator != null)
-                    {
-                        actuator.InitActuator();
-                    }
-                }
+                agent.Init();
             }
 
             SnapshotPoses();
@@ -196,9 +182,10 @@ namespace AMD.Schola
                 agent.ValidateAction(pair.Value);
             }
 
+            // Already validated above, so apply without validating a second time.
             foreach (var pair in actions)
             {
-                m_Bound[pair.Key].Act(pair.Value);
+                m_Bound[pair.Key].ActValidated(pair.Value);
             }
 
             var states = new Dictionary<string, AgentState>();

@@ -90,6 +90,8 @@ The agent's Sensors and Actuators lists accept any MonoBehaviour that implements
 - A sensor provides an `ObservationKey`, an observation `Space`, and a `Point` for each step.
 - An actuator provides an `ActionKey`, an action `Space`, `ValidateAction`, and `TakeAction`.
 - `ValidateAction` must throw `ArgumentException` for a bad payload and must not change the scene. The agent validates every actuator before any of them acts, so one bad payload moves nothing.
+- Keys must be non-blank. A blank key throws `InvalidOperationException` that names the component. If two components share a key, the agent logs a warning and the last one in the list wins.
+- Each agent calls `Init()` before its spaces are read, which initialises all sensors and actuators. The agent logs a warning if it has no sensors or no actuators.
 
 ```csharp
 using AMD.Schola;
@@ -114,7 +116,9 @@ public sealed class HealthSensor : MonoBehaviour, ISensor
 }
 ```
 
-Drag the component into the agent's Sensors list. When you drop a GameObject that has several components, Unity picks the first one, so drag the component itself from its Inspector header. A component in the wrong list logs a warning in the Editor and throws when the agent runs.
+Drag the component into the agent's Sensors list. If you drop a GameObject that has exactly one sensor (or actuator) component, the list replaces it with that component automatically. If the GameObject has several, the list keeps the GameObject and logs a warning, so drag the specific component from its Inspector header instead. A component in the wrong list logs a warning in the Editor and throws when the agent runs.
+
+`PositionSensor` and `TranslateActuator` have a `Coordinates` option. `World` (the default) uses `transform.position`. `Local` uses `transform.localPosition`, which is relative to the parent. When you place several copies of an environment prefab in a grid, use `Local` so each copy sees and moves relative to its own root rather than the scene origin.
 
 Only one controller may send actions to an agent. Disable the gRPC Training Server when using Policy Runner. Transform movement does not provide collision response or advance Rigidbody physics. Use a physics-aware stepper/actuator for physics tasks. Changing only the render mesh preserves the observation/action contract; changing units, bounds, coordinate conventions, rewards, or reset logic changes the learning problem.
 

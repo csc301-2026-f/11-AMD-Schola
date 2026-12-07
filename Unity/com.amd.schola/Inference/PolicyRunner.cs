@@ -12,6 +12,7 @@ namespace AMD.Schola
     /// Python. Assign the agents and the model in the Inspector and enter Play Mode. Every N
     /// frames it runs one observe, think, act cycle through a <see cref="SimpleStepper"/>.
     /// </summary>
+    [AddComponentMenu("Schola/Policy Runner")]
     public sealed class PolicyRunner : MonoBehaviour
     {
         [SerializeField]

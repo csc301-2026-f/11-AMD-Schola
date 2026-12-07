@@ -6,8 +6,10 @@ using UnityEngine;
 namespace AMD.Schola
 {
     /// <summary>
-    /// Scene-backed actuator that applies a 3-float BoxPoint delta to <see cref="Transform.position"/>.
+    /// Scene-backed actuator that applies a 3-float BoxPoint delta to the position.
+    /// Moves <c>transform.position</c> by default; set <see cref="Coordinates"/> to Local to move <c>transform.localPosition</c>.
     /// </summary>
+    [AddComponentMenu("Schola/Translate Actuator")]
     public sealed class TranslateActuator : MonoBehaviour, IActuator
     {
         const int DimensionCount = 3;
@@ -17,6 +19,19 @@ namespace AMD.Schola
 
         [SerializeField, Min(0f)]
         float m_MaxDisplacement;
+
+        [
+            SerializeField,
+            Tooltip("World moves transform.position. Local moves transform.localPosition.")
+        ]
+        CoordinateSpace m_Coordinates = CoordinateSpace.World;
+
+        /// <summary>Frame the delta is applied in. Defaults to <see cref="CoordinateSpace.World"/>.</summary>
+        public CoordinateSpace Coordinates
+        {
+            get => m_Coordinates;
+            set => m_Coordinates = value;
+        }
 
         /// <summary>Per-axis action bound. Zero preserves the original unbounded space.</summary>
         public float MaxDisplacement
@@ -76,7 +91,15 @@ namespace AMD.Schola
 
         public void TakeAction(Point action)
         {
-            transform.position += ReadTranslation(action);
+            var delta = ReadTranslation(action);
+            if (m_Coordinates == CoordinateSpace.Local)
+            {
+                transform.localPosition += delta;
+            }
+            else
+            {
+                transform.position += delta;
+            }
         }
 
         Vector3 ReadTranslation(Point action)

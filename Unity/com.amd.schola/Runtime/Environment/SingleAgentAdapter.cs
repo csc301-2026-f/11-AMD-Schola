@@ -47,11 +47,11 @@ namespace AMD.Schola
                     return;
                 }
 
-                agent = discovered[0].Value;
+                agent = discovered[0].Agent;
             }
 
             m_Binder.CaptureStartupPoses(
-                new[] { new KeyValuePair<string, ScholaAgent>(DefaultAgentId, agent) },
+                new[] { new AgentSlotBinding(DefaultAgentId, agent, "") },
                 autoCollectWhenEmpty: false
             );
         }
@@ -92,11 +92,11 @@ namespace AMD.Schola
                     );
                 }
 
-                agent = discovered[0].Value;
+                agent = discovered[0].Agent;
             }
 
             return m_Binder.Initialize(
-                new[] { new KeyValuePair<string, ScholaAgent>(DefaultAgentId, agent) },
+                new[] { new AgentSlotBinding(DefaultAgentId, agent, "") },
                 autoCollectWhenEmpty: false,
                 resolveBlankId: _ => DefaultAgentId,
                 ownerTypeName: nameof(SingleAgentEnvironment)

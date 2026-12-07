@@ -44,6 +44,13 @@ namespace AMD.Schola.Training.Editor
             EditorGUILayout.PropertyField(serializedObject.FindProperty("m_Port"));
             EditorGUILayout.PropertyField(serializedObject.FindProperty("m_RequestTimeoutSeconds"));
             EditorGUILayout.PropertyField(serializedObject.FindProperty("m_MaxRequestsPerFrame"));
+            if (!UnityEngine.Application.runInBackground)
+            {
+                EditorGUILayout.HelpBox(
+                    "Run In Background is off. Enable it in Edit → Project Settings → Player so training continues when Unity loses focus; otherwise the trainer can hang and fail with DEADLINE_EXCEEDED.",
+                    MessageType.Warning
+                );
+            }
             EditorGUILayout.HelpBox(
                 "Editor-hosted GymService (default port 8000). Override with -ScholaPort=. "
                     + "Train with: schola unity train --port <port>. "

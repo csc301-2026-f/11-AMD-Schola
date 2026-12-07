@@ -24,8 +24,20 @@ namespace AMD.Schola.Training.Editor
             {
                 EditorGUILayout.PropertyField(environmentsProp);
                 using (new EditorGUI.DisabledScope(environmentsProp.arraySize > 0))
-                {
                     EditorGUILayout.PropertyField(environmentProp);
+                EditorGUILayout.PropertyField(serializedObject.FindProperty("m_DedicatedPhysics"));
+                if (serializedObject.FindProperty("m_DedicatedPhysics").boolValue)
+                {
+                    EditorGUILayout.PropertyField(
+                        serializedObject.FindProperty("m_PhysicsDeltaTime")
+                    );
+                    EditorGUILayout.PropertyField(
+                        serializedObject.FindProperty("m_PhysicsSubsteps")
+                    );
+                    EditorGUILayout.HelpBox(
+                        "Dedicated training controls all 3D physics. Stop other physics drivers and use phased environments.",
+                        MessageType.Info
+                    );
                 }
             }
 

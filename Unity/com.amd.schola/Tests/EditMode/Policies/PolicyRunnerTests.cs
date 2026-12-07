@@ -131,6 +131,26 @@ namespace AMD.Schola.Tests.Policies
         }
 
         [Test]
+        public void EnvironmentModeRejectsRigidbodyBeforeInitializingItsCommands()
+        {
+            var body = m_AgentObject.AddComponent<Rigidbody>();
+            body.useGravity = false;
+            var movement = m_AgentObject.AddComponent<MovementActuator>();
+            m_Agent.SetActuators(new IActuator[] { movement });
+            var env = m_AgentObject.AddComponent<SingleAgentEnvironment>();
+            env.SetAgent(m_Agent);
+            m_Runner.Environment = env;
+            m_Runner.Model = LoadModel(ReachTargetPath);
+            LogAssert.Expect(
+                LogType.Exception,
+                new Regex("Environment-mode Policy Runner uses synchronous Step")
+            );
+            LogAssert.Expect(LogType.Error, new Regex("Failed to initialize environment"));
+            Assert.That(m_Runner.StartRunning(), Is.False);
+            Assert.That(m_Runner.IsRunning, Is.False);
+        }
+
+        [Test]
         public void StartRunning_NoModel_Fails()
         {
             LogAssert.Expect(LogType.Error, new Regex("No model assigned"));
@@ -145,6 +165,171 @@ namespace AMD.Schola.Tests.Policies
 
             LogAssert.Expect(LogType.Error, new Regex("No agents assigned"));
             Assert.That(m_Runner.StartRunning(), Is.False);
+        }
+
+        [Test]
+        public void PhysicsRunner_HoldsMovementBetweenDecisions_AndClearsOnStop()
+        {
+            var body = m_AgentObject.AddComponent<Rigidbody>();
+            body.useGravity = false;
+            body.linearDamping = 0;
+            var movement = m_AgentObject.AddComponent<MovementActuator>();
+            movement.ActionKey = "translate";
+            movement.Body = body;
+            movement.Axes = ActuatorAxes.X | ActuatorAxes.Y | ActuatorAxes.Z;
+            movement.Acceleration = 10;
+            m_Agent.SetActuators(new IActuator[] { movement });
+            m_AgentObject.transform.position = new Vector3(2, 0, 0);
+            m_Runner.Model = LoadModel(ReachTargetPath);
+            m_Runner.PhysicsStepping = true;
+            m_Runner.FramesPerStep = 3;
+            var previous = Physics.simulationMode;
+            Assert.That(m_Runner.StartRunning(), Is.True);
+            try
+            {
+                Physics.simulationMode = SimulationMode.Script;
+                Physics.SyncTransforms();
+                RunFixedUpdate();
+                Physics.Simulate(Time.fixedDeltaTime);
+                var first = body.linearVelocity.x;
+                Assert.That(first, Is.LessThan(0));
+                RunFixedUpdate();
+                Physics.Simulate(Time.fixedDeltaTime);
+                Assert.That(body.linearVelocity.x, Is.EqualTo(first * 2).Within(0.001f));
+                m_Runner.StopRunning();
+                body.linearVelocity = Vector3.zero;
+                movement.ApplyPhysics(Time.fixedDeltaTime);
+                Physics.Simulate(Time.fixedDeltaTime);
+                Assert.That(body.linearVelocity, Is.EqualTo(Vector3.zero));
+            }
+            finally
+            {
+                m_Runner.StopRunning();
+                Physics.simulationMode = previous;
+            }
+        }
+
+        [Test]
+        public void ShadowedPhysicsActuatorDoesNotRequirePhysicsStepping()
+        {
+            m_AgentObject.AddComponent<Rigidbody>().useGravity = false;
+            var shadowed = m_AgentObject.AddComponent<MovementActuator>();
+            shadowed.ActionKey = "translate";
+            m_Agent.SetActuators(
+                new IActuator[] { shadowed, m_AgentObject.GetComponent<TranslateActuator>() }
+            );
+            m_Runner.Model = LoadModel(ReachTargetPath);
+            LogAssert.Expect(LogType.Warning, new Regex("Duplicate action key 'translate'"));
+            Assert.That(m_Runner.StartRunning(), Is.True);
+        }
+
+        [Test]
+        public void PhysicsRunnerUsesLastKeyWinnerAndInitializesEachComponentOnce()
+        {
+            var body = m_AgentObject.AddComponent<Rigidbody>();
+            body.useGravity = false;
+            var shadowed = m_AgentObject.AddComponent<PhysicsLifecycleProbe>();
+            var winner = m_AgentObject.AddComponent<PhysicsLifecycleProbe>();
+            m_Agent.SetActuators(new IActuator[] { shadowed, winner });
+            m_Runner.Model = LoadModel(ReachTargetPath);
+            m_Runner.PhysicsStepping = true;
+            m_Runner.FramesPerStep = 3;
+            LogAssert.Expect(LogType.Warning, new Regex("Duplicate action key 'translate'"));
+            Assert.That(m_Runner.StartRunning(), Is.True);
+            Assert.That(shadowed.InitCalls, Is.EqualTo(1));
+            Assert.That(winner.InitCalls, Is.EqualTo(1));
+            RunFixedUpdate();
+            RunFixedUpdate();
+            Assert.That(shadowed.ValidateCalls, Is.Zero);
+            Assert.That(shadowed.ActCalls, Is.Zero);
+            Assert.That(shadowed.PhysicsCalls, Is.Zero);
+            Assert.That(winner.ValidateCalls, Is.EqualTo(1));
+            Assert.That(winner.ActCalls, Is.EqualTo(1));
+            Assert.That(winner.PhysicsCalls, Is.EqualTo(2));
+        }
+
+        public sealed class PhysicsLifecycleProbe : MonoBehaviour, IActuator, IPhysicsActuator
+        {
+            public int InitCalls,
+                ValidateCalls,
+                ActCalls,
+                PhysicsCalls;
+            public string ActionKey => "translate";
+            public Rigidbody Body => GetComponent<Rigidbody>();
+
+            public void InitActuator() => InitCalls++;
+
+            public Space GetActionSpace() =>
+                new BoxSpace
+                {
+                    Dimensions =
+                    {
+                        new BoxSpaceDimension(-1, 1),
+                        new BoxSpaceDimension(-1, 1),
+                        new BoxSpaceDimension(-1, 1),
+                    },
+                };
+
+            public void ValidateAction(Point action) => ValidateCalls++;
+
+            public void TakeAction(Point action) => ActCalls++;
+
+            public void ApplyPhysics(float deltaTime) => PhysicsCalls++;
+
+            public void ClearPhysicsAction() { }
+        }
+
+        [Test]
+        public void ConflictingRunner_DoesNotClearTheOwnersHeldMovement()
+        {
+            var body = m_AgentObject.AddComponent<Rigidbody>();
+            body.useGravity = false;
+            var movement = m_AgentObject.AddComponent<MovementActuator>();
+            movement.ActionKey = "translate";
+            movement.Axes = ActuatorAxes.X | ActuatorAxes.Y | ActuatorAxes.Z;
+            m_Agent.SetActuators(new IActuator[] { movement });
+            m_AgentObject.transform.position = new Vector3(2, 0, 0);
+            m_Runner.Model = LoadModel(ReachTargetPath);
+            m_Runner.PhysicsStepping = true;
+            Assert.That(m_Runner.StartRunning(), Is.True);
+            var otherObject = new GameObject("conflicting runner");
+            var other = otherObject.AddComponent<PolicyRunner>();
+            var previous = Physics.simulationMode;
+            try
+            {
+                Physics.simulationMode = SimulationMode.Script;
+                RunFixedUpdate();
+                Physics.Simulate(Time.fixedDeltaTime);
+                body.linearVelocity = Vector3.zero;
+                Physics.simulationMode = previous;
+                other.SetAgents(new[] { m_Agent });
+                other.Model = m_Runner.Model;
+                other.PhysicsStepping = true;
+                LogAssert.Expect(LogType.Error, new Regex("conflicts with another physics owner"));
+                Assert.That(other.StartRunning(), Is.False);
+                Physics.simulationMode = SimulationMode.Script;
+                movement.ApplyPhysics(Time.fixedDeltaTime);
+                Physics.Simulate(Time.fixedDeltaTime);
+                Assert.That(
+                    body.linearVelocity.x,
+                    Is.LessThan(0),
+                    "Rejected initialization must preserve the owner's command."
+                );
+            }
+            finally
+            {
+                other.StopRunning();
+                Object.DestroyImmediate(otherObject);
+                m_Runner.StopRunning();
+                Physics.simulationMode = previous;
+            }
+        }
+
+        void RunFixedUpdate()
+        {
+            typeof(PolicyRunner)
+                .GetMethod("FixedUpdate", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(m_Runner, null);
         }
 
         // PolicyRunner.Update does not run in Edit Mode, so this drives the same

@@ -2,7 +2,9 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace AMD.Schola
 {
@@ -33,6 +35,69 @@ namespace AMD.Schola
             public Quaternion LocalRotation;
             public Vector3 LocalScale;
         }
+
+        struct BodySnapshot
+        {
+            public Rigidbody Body;
+            public Vector3 Position,
+                Velocity,
+                AngularVelocity;
+            public Quaternion Rotation;
+            public bool Kinematic,
+                Sleeping;
+
+            public static BodySnapshot Capture(Rigidbody body) =>
+                new BodySnapshot
+                {
+                    Body = body,
+                    Position = body.position,
+                    Rotation = body.rotation,
+                    Velocity = body.linearVelocity,
+                    AngularVelocity = body.angularVelocity,
+                    Kinematic = body.isKinematic,
+                    Sleeping = body.IsSleeping(),
+                };
+
+            public void Restore(bool pose)
+            {
+                if (Body == null)
+                    return;
+                // Toggling kinematic clears any native force accumulation from an aborted step.
+                Body.isKinematic = true;
+                if (pose)
+                {
+                    Body.position = Position;
+                    Body.rotation = Rotation;
+                }
+                Body.isKinematic = Kinematic;
+                if (!Kinematic)
+                {
+                    Body.linearVelocity = Velocity;
+                    Body.angularVelocity = AngularVelocity;
+                }
+                if (Sleeping)
+                    Body.Sleep();
+                else
+                    Body.WakeUp();
+            }
+        }
+
+        readonly Dictionary<Rigidbody, BodySnapshot> m_Bodies =
+            new Dictionary<Rigidbody, BodySnapshot>();
+        readonly Dictionary<Rigidbody, BodySnapshot> m_Frozen =
+            new Dictionary<Rigidbody, BodySnapshot>();
+        readonly Dictionary<string, HashSet<Rigidbody>> m_AgentBodies =
+            new Dictionary<string, HashSet<Rigidbody>>();
+        readonly HashSet<string> m_Active = new HashSet<string>();
+        public bool RequiresPhysicsStepping =>
+            m_Bound.Values.Any(agent =>
+                agent
+                    .EffectiveActuators()
+                    .OfType<IPhysicsActuator>()
+                    .Any(actuator => actuator.Body != null)
+            );
+        public PhysicsScene PhysicsScene => m_Host.gameObject.scene.GetPhysicsScene();
+        public IReadOnlyCollection<Rigidbody> PhysicsBodies => m_Bodies.Keys;
 
         readonly ScholaEnvironmentComponent m_Host;
         readonly Dictionary<string, ScholaAgent> m_Bound = new Dictionary<string, ScholaAgent>(
@@ -95,7 +160,7 @@ namespace AMD.Schola
                 IReadOnlyList<IActuator> actuators;
                 try
                 {
-                    actuators = slot.Agent.Actuators;
+                    actuators = slot.Agent.EffectiveActuators();
                 }
                 catch (InvalidOperationException)
                 {
@@ -107,6 +172,8 @@ namespace AMD.Schola
                     if (actuator is Component component && component != null)
                     {
                         CaptureStartupHierarchy(component.transform);
+                        if (actuator is RotationActuator rotation && rotation.AimTarget != null)
+                            CaptureStartupHierarchy(rotation.AimTarget);
                     }
                 }
             }
@@ -184,6 +251,7 @@ namespace AMD.Schola
                 }
 
                 SnapshotPoses();
+                SnapshotBodies();
                 m_AgentConfigVersions.Clear();
                 foreach (var agent in m_Bound.Values)
                 {
@@ -197,6 +265,9 @@ namespace AMD.Schola
             }
             catch
             {
+                ReleasePhysics();
+                m_Bodies.Clear();
+                m_AgentBodies.Clear();
                 m_Bound.Clear();
                 m_AgentConfigVersions.Clear();
                 m_PoseSnapshot.Clear();
@@ -267,7 +338,11 @@ namespace AMD.Schola
             }
 
             m_Host.NotifyBeforeReset();
+            ReleasePhysics();
+            foreach (var body in m_Bodies.Values)
+                body.Restore(true);
             RestorePoses();
+            m_Active.UnionWith(m_Bound.Keys);
 
             // Deduplicate so one component implementing multiple resettable interfaces is
             // reset only once per episode.
@@ -311,7 +386,7 @@ namespace AMD.Schola
                     }
                 }
 
-                foreach (var actuator in agent.Actuators)
+                foreach (var actuator in agent.EffectiveActuators())
                 {
                     if (
                         actuator is IEpisodeResettable resettable
@@ -348,6 +423,7 @@ namespace AMD.Schola
                 }
             }
 
+            Physics.SyncTransforms();
             var hostInfoProviders = CollectHostHooks<IAgentInfoProvider>();
             var initial = new Dictionary<string, InitialAgentState>(m_Bound.Count);
             foreach (var pair in m_Bound)
@@ -362,6 +438,23 @@ namespace AMD.Schola
         }
 
         public IReadOnlyDictionary<string, AgentState> Step(
+            IReadOnlyDictionary<string, Point> actions,
+            string ownerTypeName
+        )
+        {
+            ValidateActions(actions, ownerTypeName);
+            if (RequiresPhysicsStepping)
+                throw new InvalidOperationException(
+                    "Step cannot advance Rigidbody actuators. Use a dedicated-physics TrainingBatchSession "
+                        + "or GrpcTrainingServer with Dedicated Physics enabled."
+                );
+            m_Host.NotifyBeforeStep(actions);
+            foreach (var pair in actions)
+                m_Bound[pair.Key].ActValidated(pair.Value);
+            return CollectStates(actions);
+        }
+
+        public void ValidateActions(
             IReadOnlyDictionary<string, Point> actions,
             string ownerTypeName
         )
@@ -397,15 +490,28 @@ namespace AMD.Schola
 
                 agent.ValidateAction(pair.Value);
             }
+        }
 
+        public void ApplyActions(IReadOnlyDictionary<string, Point> actions, string ownerTypeName)
+        {
+            // The whole batch was validated before any environment is mutated.
+            SetActiveAgents(actions.Keys);
             m_Host.NotifyBeforeStep(actions);
-
-            // Already validated above, so apply without validating a second time.
             foreach (var pair in actions)
-            {
                 m_Bound[pair.Key].ActValidated(pair.Value);
-            }
+        }
 
+        public void ApplyPhysics(float deltaTime)
+        {
+            foreach (var id in m_Active)
+            foreach (var actuator in m_Bound[id].EffectiveActuators().OfType<IPhysicsActuator>())
+                actuator.ApplyPhysics(deltaTime);
+        }
+
+        public IReadOnlyDictionary<string, AgentState> CollectStates(
+            IReadOnlyDictionary<string, Point> actions
+        )
+        {
             InvokeStepHooks(actions.Keys);
 
             var hostRewards = CollectHostHooks<IAgentReward>();
@@ -462,6 +568,82 @@ namespace AMD.Schola
 
             m_Host.NotifyAfterStep(states);
             return states;
+        }
+
+        public void SetActiveAgents(IEnumerable<string> ids)
+        {
+            var active = new HashSet<string>(ids);
+            if (active.Any(id => !m_Bound.ContainsKey(id)))
+                throw new ArgumentException("Unknown active agent.");
+            m_Active.Clear();
+            m_Active.UnionWith(active);
+            foreach (var pair in m_AgentBodies)
+            foreach (var body in pair.Value)
+            {
+                if (body == null)
+                    continue;
+                if (active.Contains(pair.Key))
+                {
+                    if (m_Frozen.TryGetValue(body, out var state))
+                    {
+                        state.Restore(false);
+                        m_Frozen.Remove(body);
+                    }
+                }
+                else if (!m_Frozen.ContainsKey(body))
+                {
+                    m_Frozen.Add(body, BodySnapshot.Capture(body));
+                    body.isKinematic = true;
+                    foreach (
+                        var actuator in m_Bound[pair.Key]
+                            .EffectiveActuators()
+                            .OfType<IPhysicsActuator>()
+                    )
+                        actuator.ClearPhysicsAction();
+                }
+            }
+        }
+
+        public void ReleasePhysics()
+        {
+            foreach (var snapshot in m_Frozen.Values)
+                snapshot.Restore(false);
+            m_Frozen.Clear();
+            m_Active.Clear();
+            foreach (var agent in m_Bound.Values)
+            foreach (var actuator in agent.EffectiveActuators().OfType<IPhysicsActuator>())
+                actuator.ClearPhysicsAction();
+        }
+
+        void SnapshotBodies()
+        {
+            m_Bodies.Clear();
+            m_AgentBodies.Clear();
+            m_Active.Clear();
+            foreach (var pair in m_Bound)
+            {
+                var bodies = new HashSet<Rigidbody>(
+                    pair.Value.GetComponentsInChildren<Rigidbody>(true)
+                        .Where(body => body.GetComponentInParent<ScholaAgent>() == pair.Value)
+                );
+                foreach (var actuator in pair.Value.EffectiveActuators().OfType<IPhysicsActuator>())
+                    if (actuator.Body != null)
+                        bodies.Add(actuator.Body);
+                m_AgentBodies.Add(pair.Key, bodies);
+                foreach (var body in bodies)
+                {
+                    if (m_Bodies.ContainsKey(body))
+                        throw new InvalidOperationException(
+                            "A Rigidbody cannot be controlled by multiple agents."
+                        );
+                    m_Bodies.Add(body, BodySnapshot.Capture(body));
+                    CapturePose(
+                        body.transform,
+                        new HashSet<Transform>(m_PoseSnapshot.Select(pose => pose.Transform))
+                    );
+                }
+            }
+            m_Active.UnionWith(m_Bound.Keys);
         }
 
         void EnsureInitializedForOperation(string operation, string ownerTypeName)
@@ -854,7 +1036,7 @@ namespace AMD.Schola
                 }
 
                 // Actuators may be bound to parent or sibling objects, not only descendants.
-                foreach (var actuator in agent.Actuators)
+                foreach (var actuator in agent.EffectiveActuators())
                 {
                     if (actuator is Component component)
                     {
@@ -864,6 +1046,8 @@ namespace AMD.Schola
                         {
                             CapturePose(transform, seen);
                         }
+                        if (actuator is RotationActuator rotation && rotation.AimTarget != null)
+                            CapturePose(rotation.AimTarget, seen);
                     }
                 }
             }

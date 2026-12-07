@@ -142,7 +142,7 @@ Sources: `Unity/com.amd.schola/Runtime/`, `Inference/`, `Training/`, `Training/R
 
 ## 2. Observations and actions (US1–US2)
 
-**What to take away:** Developers attach sensors and actuators to a `ScholaAgent`. The agent exposes Dict-shaped observation and action spaces/points. Default sensors/actuators are Box-only; Discrete and MultiBinary exist as data types for training and nesting under Dict.
+**What to take away:** Developers attach sensors and actuators to a `ScholaAgent`. The agent exposes Dict-shaped observation and action spaces/points. Built-in sensors use Box observations; actuators use Box or Teleport’s native MultiDiscrete actions. Discrete, MultiDiscrete and MultiBinary also exist as data types for training and nesting under Dict.
 
 ### 2.1 Agent composition
 
@@ -226,6 +226,9 @@ classDiagram
   class DiscreteSpace {
     +High int
   }
+  class MultiDiscreteSpace {
+    +List~int~ High
+  }
   class MultiBinarySpace {
     +Shape int
   }
@@ -243,6 +246,9 @@ classDiagram
   class DiscretePoint {
     +Value int
   }
+  class MultiDiscretePoint {
+    +List~int~ Values
+  }
   class MultiBinaryPoint {
     +Values List~bool~
   }
@@ -250,6 +256,7 @@ classDiagram
   Space <|-- BoxSpace
   Space <|-- DictSpace
   Space <|-- DiscreteSpace
+  Space <|-- MultiDiscreteSpace
   Space <|-- MultiBinarySpace
   BoxSpace *-- BoxSpaceDimension
   DictSpace o-- Space
@@ -257,6 +264,7 @@ classDiagram
   Point <|-- BoxPoint
   Point <|-- DictPoint
   Point <|-- DiscretePoint
+  Point <|-- MultiDiscretePoint
   Point <|-- MultiBinaryPoint
   DictPoint o-- Point
 ```
@@ -268,8 +276,8 @@ classDiagram
 - `DefineActionSpace()` builds a `DictSpace` keyed by each actuator's `IActuator.ActionKey` (`TranslateActuator` defaults to `"translate"`). Duplicate keys warn and last-write-wins.
 - `ScholaAgent.ValidateAction(Point)` and `IActuator.ValidateAction(Point)` check payload shape without moving. `ValidateAction` is on `IActuator` but not on `IAgent`.
 - `Act(Point)` calls `ValidateAction` first (requires a `DictPoint`, every actuator key present, and every actuator's `ValidateAction` to pass), then calls each actuator's `TakeAction`. A bad payload for any actuator throws and leaves the scene unchanged. The environment binder validates every agent in a step first and then applies the actions without validating them again.
-- `MultiBinarySpace` / `MultiBinaryPoint` mirror Gymnasium `MultiBinary(n)` (`Shape`, `List<bool> Values`). They nest under Dict and round-trip through training (`shape: [n]`, `boolValues`). There is no dedicated MultiBinary sensor or actuator; default agents stay Box-only. `SentisPolicy` does not support MultiBinary.
-- Proto `MultiDiscrete` and `Text` remain unimplemented in Unity.
+- `MultiBinarySpace` / `MultiBinaryPoint` mirror Gymnasium `MultiBinary(n)` (`Shape`, `List<bool> Values`). They nest under Dict and round-trip through training (`shape: [n]`, `boolValues`). There is no dedicated MultiBinary sensor or actuator; built-in sensors emit Box observations; native Teleport emits MultiDiscrete actions. `SentisPolicy` does not support MultiBinary.
+- `MultiDiscreteSpace` / `MultiDiscretePoint` use per-axis category counts (`High`) and integer values. They round-trip through training (`multi_discrete`), native Teleport and integer Sentis outputs. Proto `Text` remains unimplemented in Unity.
 - No `Space.Contains` / bound enforcement on Runtime types; training validation lives in `TrainingWire.Validate`.
 - Unity `IAgent` has `Define` / `DefineActionSpace` / `Observe` / `Act`. It has no `GetStatus` / `SetStatus` (those exist on Unreal `IAgent`; see [Unity vs Unreal](#7-unity-vs-unreal)). A stepper uses `Define` / `DefineActionSpace` to initialise its policy.
 
@@ -844,7 +852,7 @@ classDiagram
 
 `PolicyRunner` is the inspector entry: assign agents and a `ModelAsset`, enter Play Mode. It builds `SentisPolicy` and hands it with the agents to `SimpleStepper`, whose `Init` initialises the policy from the first agent's `Define` / `DefineActionSpace`. It then calls `Step` on it every `FramesPerStep` frames from its own `Update`. If a step fails or throws, it logs once and stops.
 
-`SentisPolicy` supports Dict spaces with **Box** observations and **Box or Discrete** actions. It does **not** support MultiBinary. `SimpleStepper` can drive many `IAgent`s with one shared `IPolicy` (inference-only multi-agent by list index, not a training multi-agent environment).
+`SentisPolicy` supports Dict spaces with **Box** observations and **Box, Discrete or MultiDiscrete** actions. It does **not** support MultiBinary. `SimpleStepper` can drive many `IAgent`s with one shared `IPolicy` (inference-only multi-agent by list index, not a training multi-agent environment).
 
 ### 5.2 Inference step flow
 
@@ -998,7 +1006,8 @@ Sources: `Source/Schola/Public/Agent/AgentInterface.h`, `Source/ScholaTraining/P
 | `TranslateActuator` | US2 | implemented | 3-float `BoxPoint` delta; `ValidateAction` then `TakeAction` |
 | `IAgent` | US1–US2 | implemented | Define / DefineActionSpace / Observe / Act |
 | `ScholaAgent` | US1–US2 | implemented | Any `ISensor` / `IActuator` component; `Init()`; `ValidateAction` before `Act`; last-write-wins on duplicate keys |
-| `Point` / `BoxPoint` / `DictPoint` / `DiscretePoint` | US1–US2 | implemented | No MultiDiscrete or Text |
+| `Point` / `BoxPoint` / `DictPoint` / `DiscretePoint` | US1–US2 | implemented | MultiDiscrete is implemented; Text is not supported |
+| `MultiDiscretePoint` / `MultiDiscreteSpace` | US1–US5 | implemented | Integer categories; per-axis `High` counts; training, native Teleport and Sentis support |
 | `MultiBinaryPoint` | US1–US4 | implemented | `List<bool> Values`; training via `TrainingWire` + `ProtoTrainingMapper`; no Sentis |
 | `Space` / `BoxSpace` / `DictSpace` / `DiscreteSpace` | US1–US2 | implemented | No `Contains` / bound enforcement on Runtime types |
 | `MultiBinarySpace` | US1–US4 | implemented | `Shape` = Gymnasium `MultiBinary(n)`; node kind `multi_binary` |
@@ -1025,7 +1034,7 @@ Sources: `Source/Schola/Public/Agent/AgentInterface.h`, `Source/ScholaTraining/P
 | `TrainingSession` | US4 | implemented | Speaks `IScholaEnvironment`; keeps finished agents' terminal states; autoreset when every agent is done |
 | `TrainingWire` | US4 | implemented | Per-agent request/response types; encode/decode/validate including `multi_binary` |
 | `GymServiceImpl` / `ProtoTrainingMapper` | US4 | implemented | `GymService` RPCs mapped onto `TrainingBatchSession`; forwards ordered environment ids and Unity agent ids |
-| `IPolicy` / `SentisPolicy` | US5 | implemented | Local ONNX; Box obs; Box/Discrete actions; no MultiBinary |
+| `IPolicy` / `SentisPolicy` | US5 | implemented | Local ONNX; Box obs; Box/Discrete/MultiDiscrete actions; no MultiBinary |
 | `PolicyRunner` | US5 | implemented | Inspector entry: agents + `ModelAsset` → Sentis + stepper; steps every `FramesPerStep` frames and stops on a failed step |
 | `IStepper` / `SimpleStepper` | US5 | implemented | Observe-think-act; no reward or reset |
 | `GrpcTrainingServer` / Unity-hosted `GymService` | US4 | implemented (Editor) | The training transport; loopback :8000, `-ScholaPort=`, one request per `Update`; optional Run Script On Play; player support still future |

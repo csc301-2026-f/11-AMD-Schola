@@ -8,7 +8,7 @@ namespace AMD.Schola
     /// Scene-backed sensor that reads the position into a fixed-length BoxPoint (x, y, z).
     /// Uses world position by default; set <see cref="Coordinates"/> to Local for parent-relative position.
     /// </summary>
-    [AddComponentMenu("Schola/Position Sensor")]
+    [AddComponentMenu("Schola/Sensors/Position Sensor")]
     public sealed class PositionSensor : MonoBehaviour, ISensor
     {
         const int DimensionCount = 3;

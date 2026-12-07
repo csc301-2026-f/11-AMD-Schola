@@ -68,7 +68,13 @@ def train(
         merge_wrapper = None
         try:
             if isinstance(env.action_space, gym.spaces.Dict):
-                merge_wrapper = VecMergeDictActionWrapper(env)
+                try:
+                    merge_wrapper = VecMergeDictActionWrapper(env)
+                except (TypeError, NotImplementedError) as error:
+                    raise ValueError(
+                        "SB3 requires compatible action types. When combining movement/rotation with teleport, "
+                        "set Teleport Actuator Input Mode to SB3 Continuous, or use RLlib for native mixed actions."
+                    ) from error
                 env = merge_wrapper
             if isinstance(env.action_space, gym.spaces.Box) and (
                 not np.isfinite(env.action_space.low).all()
@@ -83,7 +89,20 @@ def train(
                 if isinstance(env.observation_space, gym.spaces.Dict)
                 else "MlpPolicy"
             )
-            model = PPO(policy, env, n_steps=128, batch_size=64, seed=seed, verbose=1)
+            policy_kwargs = (
+                {"features_extractor_kwargs": {"normalized_image": True}}
+                if isinstance(env.observation_space, gym.spaces.Dict)
+                else {}
+            )
+            model = PPO(
+                policy,
+                env,
+                n_steps=128,
+                batch_size=64,
+                seed=seed,
+                verbose=1,
+                policy_kwargs=policy_kwargs,
+            )
             try:
                 model.learn(total_timesteps=timesteps)
             except EnvironmentException as error:
@@ -103,7 +122,11 @@ def train(
             if export_onnx or onnx_path is not None:
                 from schola.sb3.export import save_model_as_onnx
 
-                target = onnx_path if onnx_path is not None else checkpoint.with_suffix(".onnx")
+                target = (
+                    onnx_path
+                    if onnx_path is not None
+                    else checkpoint.with_suffix(".onnx")
+                )
                 target.parent.mkdir(parents=True, exist_ok=True)
                 save_model_as_onnx(model, str(target), action_space=action_space)
                 print(f"Exported ONNX policy to {target}", flush=True)

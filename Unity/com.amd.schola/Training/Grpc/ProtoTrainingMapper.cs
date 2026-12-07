@@ -186,6 +186,18 @@ namespace AMD.Schola.Training
                             throw new ArgumentException("Discrete space must have positive size.");
                         value.DiscreteSpace = new global::Schola.DiscreteSpace { High = node.high };
                         break;
+                    case "multi_discrete":
+                        if (
+                            node.intValues == null
+                            || node.intValues.Length == 0
+                            || node.intValues.Any(n => n <= 0)
+                        )
+                            throw new ArgumentException(
+                                "MultiDiscrete categories must be positive."
+                            );
+                        value.MultiDiscreteSpace = new global::Schola.MultiDiscreteSpace();
+                        value.MultiDiscreteSpace.High.AddRange(node.intValues);
+                        break;
                     case "multi_binary":
                         if (node.shape == null || node.shape.Length != 1 || node.shape[0] <= 0)
                             throw new ArgumentException("Invalid MultiBinary shape.");
@@ -237,6 +249,13 @@ namespace AMD.Schola.Training
                         {
                             Value = node.value,
                         };
+                        break;
+                    case "multi_discrete":
+                        value.MultiDiscretePoint = new global::Schola.MultiDiscretePoint();
+                        value.MultiDiscretePoint.Values.AddRange(
+                            node.intValues
+                                ?? throw new ArgumentException("Missing categorical values.")
+                        );
                         break;
                     case "multi_binary":
                         var multi = new global::Schola.MultiBinaryPoint();
@@ -300,6 +319,10 @@ namespace AMD.Schola.Training
                 case global::Schola.Point.PointOneofCase.DiscretePoint:
                     node.kind = "discrete";
                     node.value = point.DiscretePoint.Value;
+                    break;
+                case global::Schola.Point.PointOneofCase.MultiDiscretePoint:
+                    node.kind = "multi_discrete";
+                    node.intValues = point.MultiDiscretePoint.Values.ToArray();
                     break;
                 case global::Schola.Point.PointOneofCase.MultiBinaryPoint:
                     node.kind = "multi_binary";

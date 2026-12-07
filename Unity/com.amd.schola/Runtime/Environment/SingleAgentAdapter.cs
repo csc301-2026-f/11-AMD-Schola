@@ -44,10 +44,7 @@ namespace AMD.Schola
             }
 
             return m_Binder.Initialize(
-                new[]
-                {
-                    new KeyValuePair<string, ScholaAgent>(DefaultAgentId, m_Environment.Agent),
-                },
+                new[] { new AgentSlotBinding(DefaultAgentId, m_Environment.Agent, "") },
                 autoCollectWhenEmpty: false,
                 resolveBlankId: _ => DefaultAgentId,
                 ownerTypeName: nameof(SingleAgentEnvironment)

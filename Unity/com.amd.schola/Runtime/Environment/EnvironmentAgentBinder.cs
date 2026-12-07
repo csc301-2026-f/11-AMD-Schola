@@ -152,7 +152,7 @@ namespace AMD.Schola
 
                 foreach (var agent in m_Bound.Values)
                 {
-                    agent.InitializeComponents();
+                    agent.Init();
                 }
 
                 var definitions = new Dictionary<string, InteractionDefinition>();
@@ -400,9 +400,10 @@ namespace AMD.Schola
 
             m_Host.NotifyBeforeStep(actions);
 
+            // Already validated above, so apply without validating a second time.
             foreach (var pair in actions)
             {
-                m_Bound[pair.Key].Act(pair.Value);
+                m_Bound[pair.Key].ActValidated(pair.Value);
             }
 
             InvokeStepHooks(actions.Keys);

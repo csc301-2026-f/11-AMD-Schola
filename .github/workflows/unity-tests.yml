@@ -51,11 +51,15 @@ jobs:
         id: tests
         uses: game-ci/unity-test-runner@v4
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+          # The action authenticates GitHub API calls from this env var, not the githubToken input.
+          # Unauthenticated calls share the runner IP's 60 req/hour limit and fail with 403.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
+          # Pinned so the action does not have to look up the latest release on every run.
+          cliVersion: v0.1.77
           packageMode: true
           projectPath: Unity/com.amd.schola
           unityVersion: ${{ env.UNITY_VERSION }}

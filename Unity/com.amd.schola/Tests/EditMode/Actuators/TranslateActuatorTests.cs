@@ -66,6 +66,59 @@ namespace AMD.Schola.Tests.Actuators
         }
 
         [Test]
+        public void TakeAction_LocalCoordinates_MovesLocalPositionRelativeToParent()
+        {
+            var parent = new GameObject("TranslateActuator_LocalParent");
+            try
+            {
+                parent.transform.position = new Vector3(10f, 0f, 0f);
+                var go = new GameObject("TranslateActuator_LocalChild");
+                go.transform.SetParent(parent.transform, false);
+                go.transform.localPosition = new Vector3(1f, 0f, 0f);
+
+                var actuator = go.AddComponent<TranslateActuator>();
+                actuator.Coordinates = CoordinateSpace.Local;
+                actuator.InitActuator();
+
+                actuator.TakeAction(new BoxPoint { Values = { 0.5f, -1f, 2f } });
+
+                Assert.That(go.transform.localPosition.x, Is.EqualTo(1.5f).Within(Tolerance));
+                Assert.That(go.transform.localPosition.y, Is.EqualTo(-1f).Within(Tolerance));
+                Assert.That(go.transform.localPosition.z, Is.EqualTo(2f).Within(Tolerance));
+                Assert.That(go.transform.position.x, Is.EqualTo(11.5f).Within(Tolerance));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(parent);
+            }
+        }
+
+        [Test]
+        public void TakeAction_DefaultCoordinates_MovesWorldPosition()
+        {
+            var parent = new GameObject("TranslateActuator_WorldParent");
+            try
+            {
+                parent.transform.position = new Vector3(10f, 0f, 0f);
+                var go = new GameObject("TranslateActuator_WorldChild");
+                go.transform.SetParent(parent.transform, false);
+                go.transform.localPosition = new Vector3(1f, 0f, 0f);
+
+                var actuator = go.AddComponent<TranslateActuator>();
+                Assert.That(actuator.Coordinates, Is.EqualTo(CoordinateSpace.World));
+                actuator.InitActuator();
+
+                actuator.TakeAction(new BoxPoint { Values = { 0.5f, 0f, 0f } });
+
+                Assert.That(go.transform.position.x, Is.EqualTo(11.5f).Within(Tolerance));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(parent);
+            }
+        }
+
+        [Test]
         public void TakeAction_WrongDimensionCount_ThrowsClearError()
         {
             var go = new GameObject("TranslateActuator_WrongDims");

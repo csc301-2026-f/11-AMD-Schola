@@ -65,11 +65,26 @@ namespace AMD.Schola.Editor
                 }
 
                 // Dragging a GameObject into a MonoBehaviour slot picks its first MonoBehaviour.
-                // Replace it with the matching ISensor/IActuator on that GameObject if present.
-                var matching = component.GetComponent<T>() as MonoBehaviour;
-                if (matching != null)
+                // Replace it with the matching ISensor/IActuator only when unambiguous, matching
+                // ScholaAgent.OnValidate().
+                MonoBehaviour uniqueMatch = null;
+                var matchCount = 0;
+                foreach (var candidate in component.GetComponents<MonoBehaviour>())
                 {
-                    element.objectReferenceValue = matching;
+                    if (candidate != null && candidate is T)
+                    {
+                        uniqueMatch = candidate;
+                        matchCount++;
+                        if (matchCount > 1)
+                        {
+                            break;
+                        }
+                    }
+                }
+
+                if (matchCount == 1)
+                {
+                    element.objectReferenceValue = uniqueMatch;
                 }
             }
         }

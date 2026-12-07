@@ -146,7 +146,7 @@ Sources: `Unity/com.amd.schola/Runtime/`, `Inference/`, `Training/`, `Training/R
 
 ### 2.1 Agent composition
 
-`ScholaAgent` implements `IAgent` and composes any MonoBehaviour that implements `ISensor` / `IActuator`, exposed as `IReadOnlyList<ISensor>` / `IReadOnlyList<IActuator>`. A custom sensor or actuator needs no change to the agent. Unity cannot serialize interface fields, so the Inspector lists are `List<MonoBehaviour>`. A component that does not implement the list's interface logs a warning in the Editor and throws `InvalidOperationException` when the agent uses it. Empty or destroyed slots read as `null` and are skipped.
+`ScholaAgent` implements `IAgent` and composes any MonoBehaviour that implements `ISensor` / `IActuator`, exposed as `IReadOnlyList<ISensor>` / `IReadOnlyList<IActuator>`. A custom sensor or actuator needs no change to the agent. Unity cannot serialize interface fields, so the Inspector lists are `List<MonoBehaviour>`. A component that does not implement the list's interface logs a warning in the Editor and throws `InvalidOperationException` when the agent uses it. Empty or destroyed slots read as `null` and are skipped. Dropping a GameObject with exactly one matching component into a list replaces it with that component. `Init()` initialises every sensor and actuator and warns if a list is empty. `PositionSensor` and `TranslateActuator` take a `Coordinates` option (`CoordinateSpace.World` by default, or `Local` for parent-relative positions). Blank keys throw. Duplicate keys warn, and the last component with that key wins.
 
 ```mermaid
 classDiagram
@@ -267,7 +267,7 @@ classDiagram
 - `Observe()` builds a matching `DictPoint` from each sensor's `CollectObservations`.
 - `DefineActionSpace()` builds a `DictSpace` keyed by each actuator's `IActuator.ActionKey` (`TranslateActuator` defaults to `"translate"`). Duplicate keys warn and last-write-wins.
 - `ScholaAgent.ValidateAction(Point)` and `IActuator.ValidateAction(Point)` check payload shape without moving. `ValidateAction` is on `IActuator` but not on `IAgent`.
-- `Act(Point)` calls `ValidateAction` first (requires a `DictPoint`, every actuator key present, and every actuator's `ValidateAction` to pass), then calls each actuator's `TakeAction`. A bad payload for any actuator throws and leaves the scene unchanged.
+- `Act(Point)` calls `ValidateAction` first (requires a `DictPoint`, every actuator key present, and every actuator's `ValidateAction` to pass), then calls each actuator's `TakeAction`. A bad payload for any actuator throws and leaves the scene unchanged. The environment binder validates every agent in a step first and then applies the actions without validating them again.
 - `MultiBinarySpace` / `MultiBinaryPoint` mirror Gymnasium `MultiBinary(n)` (`Shape`, `List<bool> Values`). They nest under Dict and round-trip through training (`shape: [n]`, `boolValues`). There is no dedicated MultiBinary sensor or actuator; default agents stay Box-only. `SentisPolicy` does not support MultiBinary.
 - Proto `MultiDiscrete` and `Text` remain unimplemented in Unity.
 - No `Space.Contains` / bound enforcement on Runtime types; training validation lives in `TrainingWire.Validate`.
@@ -996,8 +996,8 @@ Sources: `Source/Schola/Public/Agent/AgentInterface.h`, `Source/ScholaTraining/P
 | `PositionSensor` | US1 | implemented | 3-float world `BoxPoint`, key `"position"` |
 | `IActuator` | US2 | implemented | `ActionKey`, `InitActuator`, `GetActionSpace`, `ValidateAction`, `TakeAction` |
 | `TranslateActuator` | US2 | implemented | 3-float `BoxPoint` delta; `ValidateAction` then `TakeAction` |
-| `IAgent` | US1–US2 | implemented | Observe / Act only |
-| `ScholaAgent` | US1–US2 | implemented | Any `ISensor` / `IActuator` component; `ValidateAction` before `Act` |
+| `IAgent` | US1–US2 | implemented | Define / DefineActionSpace / Observe / Act |
+| `ScholaAgent` | US1–US2 | implemented | Any `ISensor` / `IActuator` component; `Init()`; `ValidateAction` before `Act`; last-write-wins on duplicate keys |
 | `Point` / `BoxPoint` / `DictPoint` / `DiscretePoint` | US1–US2 | implemented | No MultiDiscrete or Text |
 | `MultiBinaryPoint` | US1–US4 | implemented | `List<bool> Values`; training via `TrainingWire` + `ProtoTrainingMapper`; no Sentis |
 | `Space` / `BoxSpace` / `DictSpace` / `DiscreteSpace` | US1–US2 | implemented | No `Contains` / bound enforcement on Runtime types |

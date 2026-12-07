@@ -45,11 +45,12 @@ namespace AMD.Schola
                 return false;
             }
 
+            // Sensors and actuators must be initialised before their spaces are read.
             foreach (var agent in agentCopy)
             {
                 if (agent is ScholaAgent scholaAgent)
                 {
-                    scholaAgent.InitializeComponents();
+                    scholaAgent.Init();
                 }
             }
 

@@ -78,5 +78,33 @@ namespace AMD.Schola.Tests.Environment
                 "Second step must not bleed the first reward"
             );
         }
+
+        [Test]
+        public void Step_DisabledReward_IsSkippedInFavorOfEnabledReward()
+        {
+            m_Fixture.Reward.Reward = 99f;
+            m_Fixture.Reward.enabled = false;
+            var activeReward =
+                m_Fixture.AgentGo.AddComponent<ScholaEnvironmentTestFixture.ScriptedReward>();
+            activeReward.Reward = 3.5f;
+
+            var state = m_Fixture.Step(m_Fixture.TranslateAction(0.1f));
+
+            Assert.That(state.Reward, Is.EqualTo(3.5f));
+        }
+
+        [Test]
+        public void Step_LoneAgentFallback_DoesNotStealHookFromUnassignedAgent()
+        {
+            UnityEngine.Object.DestroyImmediate(m_Fixture.Reward);
+            var otherAgentGo = new GameObject("UnassignedAgent");
+            otherAgentGo.transform.SetParent(m_Fixture.EnvGo.transform);
+            otherAgentGo.AddComponent<ScholaAgent>();
+            otherAgentGo.AddComponent<ScholaEnvironmentTestFixture.ScriptedReward>().Reward = 42f;
+
+            var state = m_Fixture.Step(m_Fixture.TranslateAction(0.1f));
+
+            Assert.That(state.Reward, Is.EqualTo(0f));
+        }
     }
 }

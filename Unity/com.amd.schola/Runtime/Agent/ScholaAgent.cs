@@ -23,6 +23,8 @@ namespace AMD.Schola
         [SerializeField, Tooltip("Components implementing IActuator.")]
         List<MonoBehaviour> m_Actuators = new List<MonoBehaviour>();
 
+        internal int ConfigurationVersion { get; private set; }
+
         /// <summary>
         /// Assigned sensors in order. Empty or destroyed slots are <c>null</c>.
         /// </summary>
@@ -40,16 +42,42 @@ namespace AMD.Schola
         public void SetSensors(IEnumerable<ISensor> sensors)
         {
             m_Sensors = ToComponents(sensors, nameof(sensors));
+            ConfigurationVersion++;
         }
 
         /// <exception cref="ArgumentException">An actuator is not a MonoBehaviour.</exception>
         public void SetActuators(IEnumerable<IActuator> actuators)
         {
             m_Actuators = ToComponents(actuators, nameof(actuators));
+            ConfigurationVersion++;
+        }
+
+        /// <summary>
+        /// Initializes every assigned sensor and actuator. Called by environments and steppers
+        /// before querying spaces or stepping so training and inference run the same setup path.
+        /// </summary>
+        public void InitializeComponents()
+        {
+            foreach (var sensor in Sensors)
+            {
+                if (sensor != null)
+                {
+                    sensor.InitSensor();
+                }
+            }
+
+            foreach (var actuator in Actuators)
+            {
+                if (actuator != null)
+                {
+                    actuator.InitActuator();
+                }
+            }
         }
 
         /// <summary>
         /// Builds the published observation space from attached sensors (DictSpace of sensor spaces).
+        /// Duplicate <see cref="ISensor.ObservationKey"/> values warn and last-write-wins.
         /// </summary>
         public Space Define()
         {
@@ -61,7 +89,16 @@ namespace AMD.Schola
                     continue;
                 }
 
-                dictSpace.Spaces[sensor.ObservationKey] = sensor.GetObservationSpace();
+                var key = RequireSensorKey(sensor);
+                if (dictSpace.Spaces.ContainsKey(key))
+                {
+                    Debug.LogWarning(
+                        $"Duplicate observation key '{key}' on {nameof(ScholaAgent)} '{name}'; later sensor overwrites the earlier observation space entry.",
+                        this
+                    );
+                }
+
+                dictSpace.Spaces[key] = sensor.GetObservationSpace();
             }
 
             return dictSpace;
@@ -81,15 +118,16 @@ namespace AMD.Schola
                     continue;
                 }
 
-                if (dictSpace.Spaces.ContainsKey(actuator.ActionKey))
+                var key = RequireActuatorKey(actuator);
+                if (dictSpace.Spaces.ContainsKey(key))
                 {
                     Debug.LogWarning(
-                        $"Duplicate action key '{actuator.ActionKey}' on {nameof(ScholaAgent)} '{name}'; later actuator overwrites the earlier action space entry.",
+                        $"Duplicate action key '{key}' on {nameof(ScholaAgent)} '{name}'; later actuator overwrites the earlier action space entry.",
                         this
                     );
                 }
 
-                dictSpace.Spaces[actuator.ActionKey] = actuator.GetActionSpace();
+                dictSpace.Spaces[key] = actuator.GetActionSpace();
             }
 
             return dictSpace;
@@ -108,7 +146,8 @@ namespace AMD.Schola
                     continue;
                 }
 
-                dictPoint.Points[sensor.ObservationKey] = sensor.CollectObservations();
+                var key = RequireSensorKey(sensor);
+                dictPoint.Points[key] = sensor.CollectObservations();
             }
 
             return dictPoint;
@@ -140,18 +179,28 @@ namespace AMD.Schola
                     continue;
                 }
 
-                actuator.TakeAction(dictPoint.Points[actuator.ActionKey]);
+                var key = RequireActuatorKey(actuator);
+                actuator.TakeAction(dictPoint.Points[key]);
             }
         }
 
         void OnValidate()
         {
-            var error =
-                FindTypeError<ISensor>(m_Sensors, nameof(Sensors))
-                ?? FindTypeError<IActuator>(m_Actuators, nameof(Actuators));
-            if (error != null)
+            if (!Application.isPlaying)
             {
-                Debug.LogWarning(error, this);
+                ConfigurationVersion++;
+            }
+
+            var sensorError = FindTypeError<ISensor>(m_Sensors, nameof(Sensors));
+            if (sensorError != null)
+            {
+                Debug.LogWarning(sensorError, this);
+            }
+
+            var actuatorError = FindTypeError<IActuator>(m_Actuators, nameof(Actuators));
+            if (actuatorError != null)
+            {
+                Debug.LogWarning(actuatorError, this);
             }
         }
 
@@ -166,13 +215,11 @@ namespace AMD.Schola
                     continue;
                 }
 
-                if (
-                    !dictPoint.Points.TryGetValue(actuator.ActionKey, out var nested)
-                    || nested == null
-                )
+                var key = RequireActuatorKey(actuator);
+                if (!dictPoint.Points.TryGetValue(key, out var nested) || nested == null)
                 {
                     throw new ArgumentException(
-                        $"Missing action key '{actuator.ActionKey}'; expected keys: {FormatExpectedActionKeys(actuators)}.",
+                        $"Missing action key '{key}'; expected keys: {FormatExpectedActionKeys(actuators)}.",
                         nameof(action)
                     );
                 }
@@ -185,8 +232,33 @@ namespace AMD.Schola
                     continue;
                 }
 
-                actuator.ValidateAction(dictPoint.Points[actuator.ActionKey]);
+                var key = RequireActuatorKey(actuator);
+                actuator.ValidateAction(dictPoint.Points[key]);
             }
+        }
+
+        string RequireSensorKey(ISensor sensor)
+        {
+            if (string.IsNullOrWhiteSpace(sensor.ObservationKey))
+            {
+                throw new InvalidOperationException(
+                    $"{nameof(ScholaAgent)} '{name}' has {sensor.GetType().Name} with an empty {nameof(ISensor.ObservationKey)}."
+                );
+            }
+
+            return sensor.ObservationKey;
+        }
+
+        string RequireActuatorKey(IActuator actuator)
+        {
+            if (string.IsNullOrWhiteSpace(actuator.ActionKey))
+            {
+                throw new InvalidOperationException(
+                    $"{nameof(ScholaAgent)} '{name}' has {actuator.GetType().Name} with an empty {nameof(IActuator.ActionKey)}."
+                );
+            }
+
+            return actuator.ActionKey;
         }
 
         List<T> Resolve<T>(List<MonoBehaviour> components, string listName)

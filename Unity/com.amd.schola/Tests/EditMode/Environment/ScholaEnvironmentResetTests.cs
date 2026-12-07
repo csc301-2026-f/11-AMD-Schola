@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Advanced Micro Devices, Inc. All Rights Reserved.
 
+using System;
 using AMD.Schola;
 using NUnit.Framework;
 using UnityEngine;
@@ -310,6 +311,48 @@ namespace AMD.Schola.Tests.Environment
                 expected,
                 "US1 observations after the next step must follow the restored parent pose"
             );
+        }
+
+        [Test]
+        public void Reset_RestoresDescendantOfSiblingActuator()
+        {
+            m_Fixture.Dispose();
+            m_Fixture = ScholaEnvironmentTestFixture.Create(
+                ScholaEnvironmentTestFixture.ActuatorPlacement.OnSibling
+            );
+            var child = new GameObject("ActuatorChild");
+            child.transform.SetParent(m_Fixture.ActuatorGo.transform);
+            var startLocal = new Vector3(0.5f, 1.5f, -0.5f);
+            child.transform.localPosition = startLocal;
+
+            m_Fixture.Environment.SetAgent(m_Fixture.Agent);
+            m_Fixture.Initialize();
+            child.transform.localPosition = new Vector3(9f, 9f, 9f);
+
+            m_Fixture.Reset();
+
+            AssertPosition(
+                child.transform.localPosition,
+                startLocal,
+                "Reset must restore descendants of sibling actuators"
+            );
+        }
+
+        [Test]
+        public void AgentSensorsChangedAfterInitialize_RequiresReinitializeAndPublishesNewSpace()
+        {
+            var extraSensor = m_Fixture.AgentGo.AddComponent<PositionSensor>();
+            extraSensor.ObservationKey = "extra_position";
+            m_Fixture.Agent.SetSensors(new ISensor[] { m_Fixture.Sensor, extraSensor });
+
+            Assert.Throws<InvalidOperationException>(() =>
+                m_Fixture.Step(m_Fixture.TranslateAction(0.1f))
+            );
+            Assert.Throws<InvalidOperationException>(() => m_Fixture.Reset());
+
+            var definition = m_Fixture.Initialize();
+            var obsSpace = (DictSpace)definition.ObservationSpace;
+            Assert.That(obsSpace.Spaces.ContainsKey("extra_position"), Is.True);
         }
 
         /// <summary>One component that is both the reward and the episode status.</summary>

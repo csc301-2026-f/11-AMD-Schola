@@ -129,9 +129,30 @@ namespace AMD.Schola
         /// <inheritdoc />
         public override IScholaEnvironment AsTrainingEnvironment() => this;
 
+        void Awake()
+        {
+            if (Application.isPlaying)
+            {
+                Binder.CaptureStartupPoses(SnapshotSlots(), autoCollectWhenEmpty: true);
+            }
+        }
+
         void OnValidate()
         {
-            m_Binder?.Invalidate();
+            if (!Application.isPlaying)
+            {
+                m_Binder?.Invalidate();
+            }
+            else if (m_Binder != null && m_Binder.IsInitialized)
+            {
+                Debug.LogWarning(
+                    $"{nameof(MultiAgentEnvironment)} on '{name}' was validated in Play Mode "
+                        + "while initialized; keeping the active binding. Call AddAgent/SetAgent/SetAgents "
+                        + "or restart Play Mode to rebind.",
+                    this
+                );
+            }
+
             WarnIfConflictingEnvironmentView();
         }
 
@@ -154,7 +175,16 @@ namespace AMD.Schola
             Binder.SetOptions(options);
 
         /// <inheritdoc />
-        public IReadOnlyDictionary<string, InitialAgentState> Reset() => Binder.Reset();
+        IReadOnlyDictionary<string, InitialAgentState> IScholaEnvironment.Reset() =>
+            Binder.Reset(nameof(MultiAgentEnvironment));
+
+        /// <summary>
+        /// Restores snapshot poses, resets hooks, and returns one initial state per agent id.
+        /// Named separately from Unity's <c>MonoBehaviour.Reset</c> message so Inspector resets do
+        /// not trigger episode resets.
+        /// </summary>
+        public IReadOnlyDictionary<string, InitialAgentState> ResetEnvironment() =>
+            Binder.Reset(nameof(MultiAgentEnvironment));
 
         /// <inheritdoc />
         public IReadOnlyDictionary<string, AgentState> Step(
@@ -190,7 +220,7 @@ namespace AMD.Schola
         /// </summary>
         static bool SlotMatchesId(AgentSlot slot, string id)
         {
-            if (slot == null)
+            if (slot == null || string.IsNullOrWhiteSpace(id))
             {
                 return false;
             }

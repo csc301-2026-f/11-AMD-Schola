@@ -1,8 +1,10 @@
 // Copyright (c) 2026 Advanced Micro Devices, Inc. All Rights Reserved.
 
+using System.Text.RegularExpressions;
 using AMD.Schola;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.TestTools;
 
 namespace AMD.Schola.Tests.Agent
 {
@@ -102,6 +104,40 @@ namespace AMD.Schola.Tests.Agent
                     Is.GreaterThan(Tolerance),
                     "Nested observation must not be stale from prior Observe"
                 );
+            }
+            finally
+            {
+                Object.DestroyImmediate(agentGo);
+            }
+        }
+
+        [Test]
+        public void Define_DuplicateObservationKey_WarnsAndKeepsLast()
+        {
+            var agentGo = new GameObject("ScholaAgent_DuplicateObsKey");
+            var sensorAGo = new GameObject("SensorA");
+            var sensorBGo = new GameObject("SensorB");
+            try
+            {
+                sensorAGo.transform.SetParent(agentGo.transform);
+                sensorBGo.transform.SetParent(agentGo.transform);
+
+                var sensorA = sensorAGo.AddComponent<PositionSensor>();
+                sensorA.ObservationKey = PositionKey;
+                var sensorB = sensorBGo.AddComponent<PositionSensor>();
+                sensorB.ObservationKey = PositionKey;
+
+                var agent = agentGo.AddComponent<ScholaAgent>();
+                agent.SetSensors(new[] { sensorA, sensorB });
+
+                LogAssert.Expect(
+                    LogType.Warning,
+                    new Regex($"Duplicate observation key '{PositionKey}'")
+                );
+
+                var defined = agent.Define() as DictSpace;
+                Assert.That(defined, Is.Not.Null);
+                Assert.That(defined.Spaces.Keys, Is.EquivalentTo(new[] { PositionKey }));
             }
             finally
             {

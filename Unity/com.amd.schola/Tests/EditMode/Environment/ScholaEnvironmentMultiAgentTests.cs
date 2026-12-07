@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using System.Text.RegularExpressions;
 using AMD.Schola;
 using NUnit.Framework;
@@ -104,7 +105,7 @@ namespace AMD.Schola.Tests.Environment
             m_Environment.Step(MoveBoth());
             m_StatusA.Terminated = true;
 
-            var initial = m_Environment.Reset();
+            var initial = m_Environment.ResetEnvironment();
 
             Assert.That(initial[AgentAId], Is.InstanceOf<InitialAgentState>());
             Assert.That(initial[AgentAId], Is.Not.InstanceOf<AgentState>());
@@ -126,9 +127,23 @@ namespace AMD.Schola.Tests.Environment
         }
 
         [Test]
-        public void Reset_BeforeInitialize_ReturnsNoStates()
+        public void Reset_BeforeInitialize_Throws()
         {
-            Assert.That(m_Environment.Reset(), Is.Empty);
+            Assert.Throws<InvalidOperationException>(() => m_Environment.ResetEnvironment());
+            Assert.Throws<InvalidOperationException>(() =>
+                m_Environment.AsTrainingEnvironment().Reset()
+            );
+        }
+
+        [Test]
+        public void MultiAgentEnvironment_HasNoUnityResetMessage()
+        {
+            var unityReset = typeof(MultiAgentEnvironment).GetMethod(
+                "Reset",
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic
+            );
+
+            Assert.That(unityReset, Is.Null);
         }
 
         [Test]
@@ -426,6 +441,112 @@ namespace AMD.Schola.Tests.Environment
             );
 
             Assert.Throws<InvalidOperationException>(() => m_Environment.Initialize());
+        }
+
+        [Test]
+        public void SetAgent_BlankId_DoesNotOverwriteExistingBlankSlot()
+        {
+            m_Environment.SetAgents(new[] { new KeyValuePair<string, ScholaAgent>("", m_AgentA) });
+
+            m_Environment.SetAgent("", m_AgentB);
+
+            var definitions = m_Environment.Initialize();
+            Assert.That(definitions.Keys, Is.EquivalentTo(new[] { "AgentA", "AgentB" }));
+        }
+
+        [Test]
+        public void RemoveAgent_BlankId_ReturnsFalseAndLeavesBlankSlotsIntact()
+        {
+            m_Environment.SetAgents(new[] { new KeyValuePair<string, ScholaAgent>("", m_AgentA) });
+
+            Assert.That(m_Environment.RemoveAgent(""), Is.False);
+            Assert.That(m_Environment.RemoveAgent(" "), Is.False);
+            Assert.That(m_Environment.RemoveAgent(null), Is.False);
+
+            var definitions = m_Environment.Initialize();
+            Assert.That(definitions.Keys, Is.EquivalentTo(new[] { "AgentA" }));
+        }
+
+        [Test]
+        public void Initialize_BlankAgentNameWithBlankId_Throws()
+        {
+            m_AgentA.gameObject.name = "   ";
+            m_Environment.SetAgents(
+                new[] { new KeyValuePair<string, ScholaAgent>(null, m_AgentA) }
+            );
+
+            Assert.Throws<InvalidOperationException>(() => m_Environment.Initialize());
+        }
+
+        [Test]
+        public void Initialize_AutoCollect_StopsAtNestedEnvironment()
+        {
+            var nestedRoot = new GameObject("NestedEnvironment");
+            nestedRoot.transform.SetParent(m_Root.transform);
+            nestedRoot.AddComponent<SingleAgentEnvironment>();
+            var nestedAgent = CreateAgent("NestedAgent", Vector3.zero, out _, out _);
+            nestedAgent.transform.SetParent(nestedRoot.transform);
+            m_Environment.ClearAgents();
+
+            var definitions = m_Environment.Initialize();
+
+            Assert.That(definitions.Keys, Is.EquivalentTo(new[] { "AgentA", "AgentB" }));
+        }
+
+        [Test]
+        public void Step_DestroyedAgent_ThrowsInvalidOperationExceptionWithoutMovingOthers()
+        {
+            m_Environment.Initialize();
+            var beforeA = m_AgentA.transform.position;
+            UnityEngine.Object.DestroyImmediate(m_AgentB);
+
+            Assert.Throws<InvalidOperationException>(() => m_Environment.Step(MoveBoth()));
+            AssertPosition(m_AgentA.transform.position, beforeA);
+        }
+
+        [Test]
+        public void Step_AllHooksRunBeforeAnyAgentObserves()
+        {
+            var sharedTarget = new GameObject("SharedTarget");
+            sharedTarget.transform.SetParent(m_Root.transform);
+            sharedTarget.transform.position = Vector3.zero;
+
+            var targetSensor = sharedTarget.AddComponent<PositionSensor>();
+            targetSensor.ObservationKey = "shared_target";
+            m_AgentA.SetSensors(
+                new ISensor[] { m_AgentA.GetComponent<PositionSensor>(), targetSensor }
+            );
+
+            UnityEngine.Object.DestroyImmediate(m_RewardB);
+            var mutatingReward = m_AgentB.gameObject.AddComponent<MutatingReward>();
+            mutatingReward.Target = sharedTarget.transform;
+            mutatingReward.NewPosition = new Vector3(9f, 0f, 0f);
+
+            m_Environment.Initialize();
+
+            var states = m_Environment.Step(ZeroActions());
+
+            var obsA = (DictPoint)states[AgentAId].Observations;
+            var targetBox = (BoxPoint)obsA.Points["shared_target"];
+            Assert.That(
+                targetBox.Values[0],
+                Is.EqualTo(9f).Within(ScholaEnvironmentTestFixture.Tolerance)
+            );
+        }
+
+        /// <summary>Test-only <see cref="IReward"/> that mutates a transform during ComputeReward.</summary>
+        public sealed class MutatingReward : MonoBehaviour, IReward
+        {
+            public Transform Target;
+            public Vector3 NewPosition;
+
+            public void OnEpisodeReset() { }
+
+            public float ComputeReward()
+            {
+                Target.position = NewPosition;
+                return 0f;
+            }
         }
 
         /// <summary>Test-only <see cref="IReward"/> that counts how often it is asked.</summary>

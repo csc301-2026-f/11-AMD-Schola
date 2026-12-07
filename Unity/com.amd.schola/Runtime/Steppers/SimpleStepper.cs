@@ -45,6 +45,14 @@ namespace AMD.Schola
                 return false;
             }
 
+            foreach (var agent in agentCopy)
+            {
+                if (agent is ScholaAgent scholaAgent)
+                {
+                    scholaAgent.InitializeComponents();
+                }
+            }
+
             // All agents share one policy, so the first agent's spaces stand for all of them.
             var definition = new InteractionDefinition(
                 agentCopy[0].Define(),

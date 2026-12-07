@@ -123,5 +123,74 @@ namespace AMD.Schola.Tests.Steppers
             // 10 -> 9 -> 9 + (-0.1 * 9) = 8.1
             Assert.That(m_Go.transform.position.x, Is.EqualTo(8.1f).Within(Tolerance));
         }
+
+        sealed class TrackingSensor : MonoBehaviour, ISensor
+        {
+            public int InitCalls;
+            public string ObservationKey => PositionKey;
+
+            public void InitSensor() => InitCalls++;
+
+            public Space GetObservationSpace() =>
+                new BoxSpace
+                {
+                    Dimensions =
+                    {
+                        new BoxSpaceDimension(),
+                        new BoxSpaceDimension(),
+                        new BoxSpaceDimension(),
+                    },
+                };
+
+            public Point CollectObservations() => new BoxPoint { Values = { 0f, 0f, 0f } };
+        }
+
+        sealed class TrackingActuator : MonoBehaviour, IActuator
+        {
+            public int InitCalls;
+            public string ActionKey => TranslateKey;
+
+            public void InitActuator() => InitCalls++;
+
+            public Space GetActionSpace() =>
+                new BoxSpace
+                {
+                    Dimensions =
+                    {
+                        new BoxSpaceDimension(),
+                        new BoxSpaceDimension(),
+                        new BoxSpaceDimension(),
+                    },
+                };
+
+            public void ValidateAction(Point action) { }
+
+            public void TakeAction(Point action) { }
+        }
+
+        [Test]
+        public void Init_CallsInitSensorAndInitActuatorOnScholaAgent()
+        {
+            var go = new GameObject("TrackingAgent");
+            try
+            {
+                var sensor = go.AddComponent<TrackingSensor>();
+                var actuator = go.AddComponent<TrackingActuator>();
+                var agent = go.AddComponent<ScholaAgent>();
+                agent.SetSensors(new ISensor[] { sensor });
+                agent.SetActuators(new IActuator[] { actuator });
+
+                Assert.That(
+                    m_Stepper.Init(new List<IAgent> { agent }, new MoveTowardOriginPolicy()),
+                    Is.True
+                );
+                Assert.That(sensor.InitCalls, Is.EqualTo(1));
+                Assert.That(actuator.InitCalls, Is.EqualTo(1));
+            }
+            finally
+            {
+                Object.DestroyImmediate(go);
+            }
+        }
     }
 }

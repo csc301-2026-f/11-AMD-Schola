@@ -22,18 +22,50 @@ namespace AMD.Schola
 
         readonly SingleAgentEnvironment m_Environment;
         readonly EnvironmentAgentBinder m_Binder;
+        int m_ConfigVersion;
 
         public SingleAgentAdapter(SingleAgentEnvironment environment)
         {
             m_Environment = environment ?? throw new ArgumentNullException(nameof(environment));
             m_Binder = new EnvironmentAgentBinder(environment);
+            m_ConfigVersion = environment.ConfigVersion;
         }
 
+        internal bool IsInitialized =>
+            m_ConfigVersion == m_Environment.ConfigVersion && m_Binder.IsInitialized;
+
         internal void Invalidate() => m_Binder.Invalidate();
+
+        internal void CaptureStartupPoses()
+        {
+            if (m_Environment.Agent == null)
+            {
+                return;
+            }
+
+            m_Binder.CaptureStartupPoses(
+                new[]
+                {
+                    new KeyValuePair<string, ScholaAgent>(DefaultAgentId, m_Environment.Agent),
+                },
+                autoCollectWhenEmpty: false
+            );
+        }
+
+        void SyncConfigVersion()
+        {
+            if (m_ConfigVersion != m_Environment.ConfigVersion)
+            {
+                m_ConfigVersion = m_Environment.ConfigVersion;
+                m_Binder.Invalidate();
+            }
+        }
 
         /// <inheritdoc />
         public IReadOnlyDictionary<string, InteractionDefinition> Initialize()
         {
+            SyncConfigVersion();
+
             if (m_Environment.Agent == null)
             {
                 throw new InvalidOperationException(
@@ -62,11 +94,19 @@ namespace AMD.Schola
             m_Binder.SetOptions(options);
 
         /// <inheritdoc />
-        public IReadOnlyDictionary<string, InitialAgentState> Reset() => m_Binder.Reset();
+        public IReadOnlyDictionary<string, InitialAgentState> Reset()
+        {
+            SyncConfigVersion();
+            return m_Binder.Reset(nameof(SingleAgentEnvironment));
+        }
 
         /// <inheritdoc />
         public IReadOnlyDictionary<string, AgentState> Step(
             IReadOnlyDictionary<string, Point> actions
-        ) => m_Binder.Step(actions, nameof(SingleAgentEnvironment));
+        )
+        {
+            SyncConfigVersion();
+            return m_Binder.Step(actions, nameof(SingleAgentEnvironment));
+        }
     }
 }

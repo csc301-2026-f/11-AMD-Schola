@@ -983,6 +983,10 @@ namespace AMD.Schola.Tests.Training
                 }
 
                 Assert.That(DefinitionIds(server), Is.EqualTo(SingleAgentAdapter.DefaultAgentId));
+                var serializedEnv = typeof(GrpcTrainingServer)
+                    .GetField("m_Environment", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .GetValue(server);
+                Assert.That(serializedEnv, Is.Null);
             }
             finally
             {

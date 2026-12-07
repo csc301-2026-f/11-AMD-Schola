@@ -18,6 +18,8 @@ namespace AMD.Schola
 
         SingleAgentAdapter m_Adapter;
 
+        internal int ConfigVersion { get; private set; }
+
         /// <summary>The assigned agent, or null when none is set.</summary>
         public ScholaAgent Agent => m_Agent;
 
@@ -25,6 +27,7 @@ namespace AMD.Schola
         public void SetAgent(ScholaAgent agent)
         {
             m_Agent = agent;
+            ConfigVersion++;
             m_Adapter?.Invalidate();
         }
 
@@ -34,9 +37,32 @@ namespace AMD.Schola
             return m_Adapter ??= new SingleAgentAdapter(this);
         }
 
+        void Awake()
+        {
+            if (Application.isPlaying && m_Agent != null)
+            {
+                m_Adapter ??= new SingleAgentAdapter(this);
+                m_Adapter.CaptureStartupPoses();
+            }
+        }
+
         void OnValidate()
         {
-            m_Adapter?.Invalidate();
+            if (!Application.isPlaying)
+            {
+                ConfigVersion++;
+                m_Adapter?.Invalidate();
+            }
+            else if (m_Adapter != null && m_Adapter.IsInitialized)
+            {
+                Debug.LogWarning(
+                    $"{nameof(SingleAgentEnvironment)} on '{name}' was validated in Play Mode "
+                        + "while initialized; keeping the active binding. Call SetAgent or restart "
+                        + "Play Mode to rebind.",
+                    this
+                );
+            }
+
             WarnIfConflictingEnvironmentView();
         }
     }

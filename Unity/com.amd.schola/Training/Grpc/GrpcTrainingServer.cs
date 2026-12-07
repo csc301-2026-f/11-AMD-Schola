@@ -26,6 +26,7 @@ namespace AMD.Schola.Training
     /// Native Grpc.Core plugins are Editor-only in v1.
     /// </remarks>
     [DisallowMultipleComponent]
+    [DefaultExecutionOrder(100)]
     [AddComponentMenu("Schola/gRPC Training Server")]
     public sealed class GrpcTrainingServer : MonoBehaviour
     {
@@ -62,6 +63,7 @@ namespace AMD.Schola.Training
         readonly ConcurrentQueue<Pending> m_Requests = new ConcurrentQueue<Pending>();
         readonly object m_RequestLock = new object();
         volatile bool m_Running;
+        bool m_HasStarted;
         int m_TimeoutMilliseconds;
 
         sealed class Pending
@@ -160,9 +162,16 @@ namespace AMD.Schola.Training
 
         public bool IsScriptRunning => m_Script != null && m_Script.IsRunning;
 
+        void Start()
+        {
+            m_HasStarted = true;
+            if (Application.isPlaying)
+                StartServer();
+        }
+
         void OnEnable()
         {
-            if (Application.isPlaying)
+            if (m_HasStarted && Application.isPlaying)
                 StartServer();
         }
 
@@ -178,7 +187,8 @@ namespace AMD.Schola.Training
                 );
             else
             {
-                if (m_Environment == null)
+                var environment = m_Environment;
+                if (environment == null)
                 {
                     var views = GetComponents<ScholaEnvironmentComponent>();
                     if (views.Length > 1)
@@ -187,14 +197,14 @@ namespace AMD.Schola.Training
                                 + "(Single Agent Environment and Multi Agent Environment). "
                                 + "Remove one, or assign Environment / Environments explicitly."
                         );
-                    m_Environment = views.Length == 1 ? views[0] : null;
+                    environment = views.Length == 1 ? views[0] : null;
                 }
-                if (m_Environment == null)
+                if (environment == null)
                     throw new InvalidOperationException(
                         "Assign a Single Agent Environment or Multi Agent Environment to the gRPC training server."
                     );
                 StartServer(
-                    m_Environment.AsTrainingEnvironment(),
+                    environment.AsTrainingEnvironment(),
                     ResolvePort(m_Port),
                     m_RequestTimeoutSeconds
                 );

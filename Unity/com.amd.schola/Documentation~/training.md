@@ -88,14 +88,17 @@ line to skip the launch without changing the setting.
 ### Single-agent scene
 
 2. Add **Schola > Single Agent Environment** (US3) and assign the agent in
-   **Agent**, or put the agent under its GameObject and call `SetAgent`.
+   **Agent** (or leave **Agent** empty to auto-collect a lone active
+   `ScholaAgent` under its GameObject).
    Training resolves this view through `AsTrainingEnvironment()`, which always
    wires the agent as **`SingleAgent`** (`SingleAgentAdapter.DefaultAgentId`),
-   matching Unreal's single-agent adapter. Provide `IReward` and
-   `IEpisodeStatus` on the agent (or under that agent). They may sit anywhere
-   under the environment, including its own GameObject. Without them rewards
-   remain zero and that agent never finishes, and Unity logs a warning at
-   startup. One component may implement both, and it is reset once per episode.
+   matching Unreal's single-agent adapter. Provide one or more `IReward` and
+   `IEpisodeStatus` components on the agent (or under that agent); multiple
+   enabled `IReward` hooks are summed and multiple enabled `IEpisodeStatus`
+   hooks are combined with logical OR. They may sit anywhere under the
+   environment, including its own GameObject. Without them rewards remain zero
+   and that agent never finishes, and Unity logs a warning at startup. One
+   component may implement both, and it is reset once per episode.
 3. Add **Schola > gRPC Training Server** to the environment GameObject, or assign
    its **Environment** field explicitly. Default Port is **8000**.
 4. For PPO with `TranslateActuator`, set **Max Displacement** above zero, e.g.
@@ -186,9 +189,10 @@ generated into `Training/Generated/`. `GymServiceImpl` maps each RPC onto
   an explicit reset starts all environments again. The single-environment path
   retains its existing behavior of rejecting further steps until explicit reset.
 - Reset seeds/options are forwarded to `Seed`/`SetOptions` (options only when
-  the request has some). The current
-  the built-in environment components implement those as no-ops; randomized seeded resets require environment support. The Python seed
-  still configures PPO.
+  the request has some). Built-in environments dispatch them to any enabled
+  `ISeedable` / `IEnvironmentOptions` components and `OnSeed` / `OnSetOptions`
+  subclass overrides (logging a one-time warning if nothing handles them). The
+  Python seed still configures PPO.
   SB3 exposes one slot per agent, but resets belong to environments. The sync
   and async SB3 adapters use each environment's first agent-slot seed for that
   shared reset. Per-slot options must match in Python values and types within an
@@ -199,6 +203,9 @@ generated into `Training/Generated/`. `GymServiceImpl` maps each RPC onto
   before replacing any pending settings. `None` means no options, including in
   a list entry. Values retain their Python types until the protocol serializes
   them; integer `1` and string `"1"` are different shared reset options.
+- `GrpcTrainingServer` pumps up to **Max Requests Per Frame** (default `1`)
+  queued RPCs per `Update`. Increase it for faster synchronous Transform-only
+  training.
 - The server binds to loopback with insecure credentials, like Unreal. One
   trainer owns an endpoint at a time. If Unity does not process a request within
   the component's **Request Timeout Seconds**, the RPC fails with
@@ -236,12 +243,16 @@ rejects null or duplicate entries. Existing single-environment overloads remain.
 1. Add **Schola > Multi Agent Environment** and put each `ScholaAgent` under its
    GameObject, or list them in **Agents** with a stable string id each, or call
    `AddAgent` / `SetAgent` / `SetAgents` from code. With an empty list, every
-   active `ScholaAgent` under the GameObject is collected. A blank id always
-   resolves to that agent's GameObject name; this path never uses
-   **SingleAgent**. Put `IReward` and `IEpisodeStatus` on
-   each agent (or under that agent, but not under a nested agent). Hooks on the
-   environment's own GameObject are ignored once there are several agents. An
-   agent with no episode status never finishes, so the environment never ends.
+   active `ScholaAgent` under the GameObject is collected (stopping at nested
+   environments). A blank id always resolves to that agent's GameObject name;
+   this path never uses **SingleAgent**. Put `IReward` and `IEpisodeStatus` on
+   each agent (or under that agent, skipping nested agents)—multiple enabled
+   hooks on an agent are summed (`IReward`) or OR'd (`IEpisodeStatus`)—or attach
+   environment-level `IAgentReward` and `IAgentEpisodeStatus` components on the
+   environment root to score/terminate agents by `agentId`. Parameterless
+   `IReward`/`IEpisodeStatus` hooks on the environment's own GameObject are
+   ignored once there are several agents. An agent with no episode status never
+   finishes, so the environment never ends.
 2. Add **Schola > gRPC Training Server** to the same GameObject, or assign its
    **Environment** field.
 3. For `schola unity train` (SB3), every agent must share the same observation

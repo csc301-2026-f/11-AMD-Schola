@@ -75,7 +75,7 @@ Duplicate the appropriate scene before editing. Replace Agent's visual or wire y
 | Target Position Sensor | Observation Key `target_position`; reads world position |
 | Schola Agent | Sensors: agent then target; Actuators: agent's Translate Actuator |
 | Translate Actuator | Action Key `translate`; Max Displacement `0.1` for training/inference |
-| Schola Environment | Agent reference; Training Demo Task beneath the environment supplies reward and episode status |
+| Single Agent Environment | Agent reference (or a lone child `ScholaAgent`); Training Demo Task beneath the environment supplies reward and episode status |
 | Training Demo Task | Agent and Target transforms; customize progress reward, arrival distance, and maximum steps here |
 | gRPC Training Server | Training scene only; environment on the same object; port `8000` |
 | Policy Runner | Inference scene only; agent list and matching ONNX model; CPU backend |
@@ -114,7 +114,7 @@ public sealed class HealthSensor : MonoBehaviour, ISensor
 }
 ```
 
-Drag the component into the agent's Sensors list. When you drop a GameObject that has several components, Unity picks the first one, so drag the component itself from its Inspector header. A component in the wrong list logs a warning in the Editor and throws when the agent runs.
+Drag the component or its GameObject into the agent's **Sensors** or **Actuators** list—the `ScholaAgent` Inspector automatically extracts a matching `ISensor`/`IActuator` component from a dropped GameObject, shows inline key/type diagnostics, and provides **Auto-Populate** buttons. A component in the wrong list logs a warning in the Editor and throws when the agent runs.
 
 Only one controller may send actions to an agent. Disable the gRPC Training Server when using Policy Runner. Transform movement does not provide collision response or advance Rigidbody physics. Use a physics-aware stepper/actuator for physics tasks. Changing only the render mesh preserves the observation/action contract; changing units, bounds, coordinate conventions, rewards, or reset logic changes the learning problem.
 

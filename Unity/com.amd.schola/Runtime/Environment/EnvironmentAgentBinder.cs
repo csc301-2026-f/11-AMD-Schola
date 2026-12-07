@@ -99,35 +99,95 @@ namespace AMD.Schola
         public PhysicsScene PhysicsScene => m_Host.gameObject.scene.GetPhysicsScene();
         public IReadOnlyCollection<Rigidbody> PhysicsBodies => m_Bodies.Keys;
 
-        readonly MonoBehaviour m_Host;
+        readonly ScholaEnvironmentComponent m_Host;
         readonly Dictionary<string, ScholaAgent> m_Bound = new Dictionary<string, ScholaAgent>(
             StringComparer.Ordinal
         );
+        readonly Dictionary<ScholaAgent, int> m_AgentConfigVersions =
+            new Dictionary<ScholaAgent, int>();
         readonly List<TransformSnapshot> m_PoseSnapshot = new List<TransformSnapshot>();
+        readonly Dictionary<Transform, TransformSnapshot> m_StartupPoseSnapshot =
+            new Dictionary<Transform, TransformSnapshot>();
         Dictionary<string, InteractionDefinition> m_Definitions;
         bool m_Initialized;
+        bool m_WarnedUnhandledSeed;
+        bool m_WarnedUnhandledOptions;
 
-        public EnvironmentAgentBinder(MonoBehaviour host)
+        public EnvironmentAgentBinder(ScholaEnvironmentComponent host)
         {
             m_Host = host ?? throw new ArgumentNullException(nameof(host));
         }
 
-        public bool IsInitialized => m_Initialized;
+        public bool IsInitialized => m_Initialized && !HasStaleAgentConfiguration();
 
         public void Invalidate()
         {
             m_Initialized = false;
+            m_StartupPoseSnapshot.Clear();
+        }
+
+        /// <summary>
+        /// Captures initial poses at Play Mode startup before any frame updates or physics run,
+        /// so delayed trainer connections still reset back to the scene's starting pose.
+        /// Never throws on incomplete Inspector configuration.
+        /// </summary>
+        public void CaptureStartupPoses(
+            IReadOnlyList<AgentSlotBinding> slots,
+            bool autoCollectWhenEmpty
+        )
+        {
+            m_StartupPoseSnapshot.Clear();
+            var resolved = slots;
+            if ((resolved == null || resolved.Count == 0) && autoCollectWhenEmpty)
+            {
+                resolved = CollectAgentsUnderHost();
+            }
+
+            if (resolved == null || resolved.Count == 0)
+            {
+                return;
+            }
+
+            foreach (var slot in resolved)
+            {
+                if (slot.Agent == null)
+                {
+                    continue;
+                }
+
+                CaptureStartupHierarchy(slot.Agent.transform);
+
+                IReadOnlyList<IActuator> actuators;
+                try
+                {
+                    actuators = slot.Agent.EffectiveActuators();
+                }
+                catch (InvalidOperationException)
+                {
+                    continue;
+                }
+
+                foreach (var actuator in actuators)
+                {
+                    if (actuator is Component component && component != null)
+                    {
+                        CaptureStartupHierarchy(component.transform);
+                        if (actuator is RotationActuator rotation && rotation.AimTarget != null)
+                            CaptureStartupHierarchy(rotation.AimTarget);
+                    }
+                }
+            }
         }
 
         /// <summary>
         /// Binds agents, inits sensors and actuators, snapshots poses, and returns one
         /// definition per agent id. Later calls return the first definitions until
-        /// <see cref="Invalidate"/> runs.
+        /// <see cref="Invalidate"/> runs or a bound agent's sensor/actuator lists change.
         /// </summary>
         /// <param name="slots">Author-assigned agent slots. May be empty when auto-collect is on.</param>
         /// <param name="autoCollectWhenEmpty">
         /// When true and <paramref name="slots"/> is empty, collect every
-        /// <see cref="ScholaAgent"/> under the host.
+        /// <see cref="ScholaAgent"/> under the host (stopping at nested environments).
         /// </param>
         /// <param name="resolveBlankId">Maps a blank-id agent to its wire key.</param>
         /// <param name="ownerTypeName">Type name used in exception and warning text.</param>
@@ -138,7 +198,7 @@ namespace AMD.Schola
             string ownerTypeName
         )
         {
-            if (m_Initialized)
+            if (m_Initialized && !HasStaleAgentConfiguration())
             {
                 return m_Definitions;
             }
@@ -148,73 +208,232 @@ namespace AMD.Schola
                 throw new ArgumentNullException(nameof(resolveBlankId));
             }
 
-            var agentTypes = BindAgents(slots, autoCollectWhenEmpty, resolveBlankId, ownerTypeName);
-
-            foreach (var agent in m_Bound.Values)
+            try
             {
-                agent.Init();
-            }
-
-            SnapshotPoses();
-            SnapshotBodies();
-
-            var definitions = new Dictionary<string, InteractionDefinition>();
-            foreach (var pair in m_Bound)
-            {
-                definitions[pair.Key] = new InteractionDefinition(
-                    pair.Value.Define(),
-                    pair.Value.DefineActionSpace(),
-                    agentTypes[pair.Key]
+                var agentTypes = BindAgents(
+                    slots,
+                    autoCollectWhenEmpty,
+                    resolveBlankId,
+                    ownerTypeName
                 );
-            }
 
-            WarnAboutMissingHooks(ownerTypeName);
-            m_Definitions = definitions;
-            m_Initialized = true;
-            return definitions;
+                foreach (var agent in m_Bound.Values)
+                {
+                    agent.Init();
+                }
+
+                var definitions = new Dictionary<string, InteractionDefinition>();
+                foreach (var pair in m_Bound)
+                {
+                    var observationSpace = pair.Value.Define();
+                    if (observationSpace is DictSpace obsDict && obsDict.Spaces.Count == 0)
+                    {
+                        throw new InvalidOperationException(
+                            $"{ownerTypeName} agent '{pair.Key}' on '{pair.Value.name}' has no sensors. "
+                                + $"Assign at least one {nameof(ISensor)}."
+                        );
+                    }
+
+                    var actionSpace = pair.Value.DefineActionSpace();
+                    if (actionSpace is DictSpace actDict && actDict.Spaces.Count == 0)
+                    {
+                        throw new InvalidOperationException(
+                            $"{ownerTypeName} agent '{pair.Key}' on '{pair.Value.name}' has no actuators. "
+                                + $"Assign at least one {nameof(IActuator)}."
+                        );
+                    }
+
+                    definitions[pair.Key] = new InteractionDefinition(
+                        observationSpace,
+                        actionSpace,
+                        agentTypes[pair.Key]
+                    );
+                }
+
+                SnapshotPoses();
+                SnapshotBodies();
+                m_AgentConfigVersions.Clear();
+                foreach (var agent in m_Bound.Values)
+                {
+                    m_AgentConfigVersions[agent] = agent.ConfigurationVersion;
+                }
+
+                WarnAboutMissingHooks(ownerTypeName);
+                m_Definitions = definitions;
+                m_Initialized = true;
+                return definitions;
+            }
+            catch
+            {
+                ReleasePhysics();
+                m_Bodies.Clear();
+                m_AgentBodies.Clear();
+                m_Bound.Clear();
+                m_AgentConfigVersions.Clear();
+                m_PoseSnapshot.Clear();
+                m_Definitions = null;
+                m_Initialized = false;
+                throw;
+            }
         }
 
         public void Seed(int seed)
         {
-            _ = seed;
+            var handled = m_Host.HasSeedOverride;
+            m_Host.NotifySeed(seed);
+
+            var listeners = CollectEnvironmentListeners<ISeedable>();
+            foreach (var listener in listeners)
+            {
+                listener.OnSeed(seed);
+                handled = true;
+            }
+
+            if (!handled && !m_WarnedUnhandledSeed)
+            {
+                m_WarnedUnhandledSeed = true;
+                Debug.LogWarning(
+                    $"{m_Host.GetType().Name} on '{m_Host.name}' received Seed({seed}), "
+                        + $"but no {nameof(ISeedable)} component or OnSeed override handled it.",
+                    m_Host
+                );
+            }
         }
 
         public void SetOptions(IReadOnlyDictionary<string, string> options)
         {
-            _ = options;
-        }
+            var handled = m_Host.HasOptionsOverride;
+            m_Host.NotifySetOptions(options);
 
-        public IReadOnlyDictionary<string, InitialAgentState> Reset()
-        {
-            var initial = new Dictionary<string, InitialAgentState>();
-            if (!m_Initialized)
+            var listeners = CollectEnvironmentListeners<IEnvironmentOptions>();
+            foreach (var listener in listeners)
             {
-                return initial;
+                listener.OnSetOptions(options);
+                handled = true;
             }
 
+            if (!handled && options != null && options.Count > 0 && !m_WarnedUnhandledOptions)
+            {
+                m_WarnedUnhandledOptions = true;
+                Debug.LogWarning(
+                    $"{m_Host.GetType().Name} on '{m_Host.name}' received reset options, "
+                        + $"but no {nameof(IEnvironmentOptions)} component or OnSetOptions override handled them.",
+                    m_Host
+                );
+            }
+        }
+
+        public IReadOnlyDictionary<string, InitialAgentState> Reset(string ownerTypeName)
+        {
+            EnsureInitializedForOperation("resetting", ownerTypeName);
+
+            foreach (var pair in m_Bound)
+            {
+                if (pair.Value == null)
+                {
+                    throw new InvalidOperationException(
+                        $"{ownerTypeName} agent '{pair.Key}' was destroyed."
+                    );
+                }
+            }
+
+            m_Host.NotifyBeforeReset();
             ReleasePhysics();
-            RestorePoses();
             foreach (var body in m_Bodies.Values)
                 body.Restore(true);
+            RestorePoses();
             m_Active.UnionWith(m_Bound.Keys);
+
+            // Deduplicate so one component implementing multiple resettable interfaces is
+            // reset only once per episode.
+            var resetHooks = new HashSet<object>();
+
+            foreach (var hostReward in CollectHostHooks<IAgentReward>())
+            {
+                if (resetHooks.Add(hostReward))
+                {
+                    hostReward.OnEpisodeReset();
+                }
+            }
+
+            foreach (var hostStatus in CollectHostHooks<IAgentEpisodeStatus>())
+            {
+                if (resetHooks.Add(hostStatus))
+                {
+                    hostStatus.OnEpisodeReset();
+                }
+            }
+
+            foreach (var hostResettable in CollectHostHooks<IEpisodeResettable>())
+            {
+                if (resetHooks.Add(hostResettable))
+                {
+                    hostResettable.OnEpisodeReset();
+                }
+            }
+
             foreach (var agent in m_Bound.Values)
             {
-                var reward = FindHook<IReward>(agent);
-                var status = FindHook<IEpisodeStatus>(agent);
-                reward?.OnEpisodeReset();
-                // One component often implements both interfaces and must be reset only once.
-                if (!ReferenceEquals(status, reward))
+                foreach (var sensor in agent.Sensors)
                 {
-                    status?.OnEpisodeReset();
+                    if (
+                        sensor is IEpisodeResettable resettable
+                        && IsEnabledHook(resettable)
+                        && resetHooks.Add(resettable)
+                    )
+                    {
+                        resettable.OnEpisodeReset();
+                    }
+                }
+
+                foreach (var actuator in agent.EffectiveActuators())
+                {
+                    if (
+                        actuator is IEpisodeResettable resettable
+                        && IsEnabledHook(resettable)
+                        && resetHooks.Add(resettable)
+                    )
+                    {
+                        resettable.OnEpisodeReset();
+                    }
+                }
+
+                foreach (var reward in FindHooks<IReward>(agent))
+                {
+                    if (resetHooks.Add(reward))
+                    {
+                        reward.OnEpisodeReset();
+                    }
+                }
+
+                foreach (var status in FindHooks<IEpisodeStatus>(agent))
+                {
+                    if (resetHooks.Add(status))
+                    {
+                        status.OnEpisodeReset();
+                    }
+                }
+
+                foreach (var resettable in FindHooks<IEpisodeResettable>(agent))
+                {
+                    if (resetHooks.Add(resettable))
+                    {
+                        resettable.OnEpisodeReset();
+                    }
                 }
             }
 
             Physics.SyncTransforms();
+            var hostInfoProviders = CollectHostHooks<IAgentInfoProvider>();
+            var initial = new Dictionary<string, InitialAgentState>(m_Bound.Count);
             foreach (var pair in m_Bound)
             {
-                initial[pair.Key] = new InitialAgentState { Observations = pair.Value.Observe() };
+                var state = new InitialAgentState { Observations = pair.Value.Observe() };
+                PopulateInfo(pair.Key, pair.Value, hostInfoProviders, state.Info);
+                initial[pair.Key] = state;
             }
 
+            m_Host.NotifyAfterReset(initial);
             return initial;
         }
 
@@ -224,6 +443,12 @@ namespace AMD.Schola
         )
         {
             ValidateActions(actions, ownerTypeName);
+            if (RequiresPhysicsStepping)
+                throw new InvalidOperationException(
+                    "Step cannot advance Rigidbody actuators. Use a dedicated-physics TrainingBatchSession "
+                        + "or GrpcTrainingServer with Dedicated Physics enabled."
+                );
+            m_Host.NotifyBeforeStep(actions);
             foreach (var pair in actions)
                 m_Bound[pair.Key].ActValidated(pair.Value);
             return CollectStates(actions);
@@ -235,25 +460,43 @@ namespace AMD.Schola
         )
         {
             if (actions == null)
+            {
                 throw new ArgumentNullException(nameof(actions));
-            if (!m_Initialized)
-                throw new InvalidOperationException(
-                    $"Call Initialize before stepping {ownerTypeName}."
-                );
+            }
+
+            EnsureInitializedForOperation("stepping", ownerTypeName);
+
             foreach (var pair in actions)
             {
                 if (!m_Bound.TryGetValue(pair.Key, out var agent))
-                    throw new ArgumentException($"Unknown agent id '{pair.Key}'.");
+                {
+                    throw new ArgumentException($"Unknown agent id '{pair.Key}'.", nameof(actions));
+                }
+
+                if (agent == null)
+                {
+                    throw new InvalidOperationException(
+                        $"{ownerTypeName} agent '{pair.Key}' was destroyed."
+                    );
+                }
+
                 if (pair.Value == null)
-                    throw new ArgumentException($"Missing action for agent '{pair.Key}'.");
+                {
+                    throw new ArgumentException(
+                        $"Missing action for agent '{pair.Key}'.",
+                        nameof(actions)
+                    );
+                }
+
                 agent.ValidateAction(pair.Value);
             }
         }
 
         public void ApplyActions(IReadOnlyDictionary<string, Point> actions, string ownerTypeName)
         {
-            // TrainingBatchSession validates every environment before any actions are applied.
+            // The whole batch was validated before any environment is mutated.
             SetActiveAgents(actions.Keys);
+            m_Host.NotifyBeforeStep(actions);
             foreach (var pair in actions)
                 m_Bound[pair.Key].ActValidated(pair.Value);
         }
@@ -269,22 +512,61 @@ namespace AMD.Schola
             IReadOnlyDictionary<string, Point> actions
         )
         {
-            var states = new Dictionary<string, AgentState>();
+            InvokeStepHooks(actions.Keys);
+
+            var hostRewards = CollectHostHooks<IAgentReward>();
+            var hostStatuses = CollectHostHooks<IAgentEpisodeStatus>();
+            var hostInfoProviders = CollectHostHooks<IAgentInfoProvider>();
+
+            var states = new Dictionary<string, AgentState>(actions.Count);
             foreach (var id in actions.Keys)
             {
                 var agent = m_Bound[id];
-                var reward = FindHook<IReward>(agent)?.ComputeReward() ?? 0f;
+                var reward = 0f;
+                foreach (var rewardHook in FindHooks<IReward>(agent))
+                {
+                    reward += rewardHook.ComputeReward();
+                }
+
+                foreach (var hostReward in hostRewards)
+                {
+                    reward += hostReward.ComputeReward(id, agent);
+                }
+
                 var terminated = false;
                 var truncated = false;
-                FindHook<IEpisodeStatus>(agent)?.GetStatus(out terminated, out truncated);
+                foreach (var statusHook in FindHooks<IEpisodeStatus>(agent))
+                {
+                    statusHook.GetStatus(out var hookTerminated, out var hookTruncated);
+                    terminated |= hookTerminated;
+                    truncated |= hookTruncated;
+                }
+
+                foreach (var hostStatus in hostStatuses)
+                {
+                    hostStatus.GetStatus(id, agent, out var hookTerminated, out var hookTruncated);
+                    terminated |= hookTerminated;
+                    truncated |= hookTruncated;
+                }
+
                 states[id] = new AgentState
                 {
-                    Observations = agent.Observe(),
                     Reward = reward,
                     Terminated = terminated,
                     Truncated = truncated,
                 };
             }
+
+            // Collect observations and info only after every stepped agent's hooks have run so
+            // all agents observe the same settled post-step scene state.
+            foreach (var id in actions.Keys)
+            {
+                var agent = m_Bound[id];
+                states[id].Observations = agent.Observe();
+                PopulateInfo(id, agent, hostInfoProviders, states[id].Info);
+            }
+
+            m_Host.NotifyAfterStep(states);
             return states;
         }
 
@@ -364,6 +646,172 @@ namespace AMD.Schola
             m_Active.UnionWith(m_Bound.Keys);
         }
 
+        void EnsureInitializedForOperation(string operation, string ownerTypeName)
+        {
+            if (!m_Initialized)
+            {
+                throw new InvalidOperationException(
+                    $"Call {nameof(Initialize)} before {operation} {ownerTypeName}."
+                );
+            }
+
+            if (HasStaleAgentConfiguration())
+            {
+                throw new InvalidOperationException(
+                    $"Agent sensors or actuators changed on {ownerTypeName}; "
+                        + $"call {nameof(Initialize)} before {operation}."
+                );
+            }
+        }
+
+        bool HasStaleAgentConfiguration()
+        {
+            foreach (var pair in m_AgentConfigVersions)
+            {
+                if (pair.Key != null && pair.Key.ConfigurationVersion != pair.Value)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        void InvokeStepHooks(IEnumerable<string> steppedAgentIds)
+        {
+            var invoked = new HashSet<object>();
+            foreach (var hostHook in CollectHostHooks<IEnvironmentStepHook>())
+            {
+                if (invoked.Add(hostHook))
+                {
+                    hostHook.OnAfterActions();
+                }
+            }
+
+            foreach (var id in steppedAgentIds)
+            {
+                var agent = m_Bound[id];
+                foreach (var hook in FindHooks<IEnvironmentStepHook>(agent))
+                {
+                    if (invoked.Add(hook))
+                    {
+                        hook.OnAfterActions();
+                    }
+                }
+            }
+        }
+
+        void PopulateInfo(
+            string agentId,
+            ScholaAgent agent,
+            List<IAgentInfoProvider> hostProviders,
+            IDictionary<string, string> info
+        )
+        {
+            var invoked = new HashSet<object>();
+            foreach (var provider in hostProviders)
+            {
+                if (invoked.Add(provider))
+                {
+                    provider.CollectInfo(agentId, agent, info);
+                }
+            }
+
+            foreach (var provider in FindHooks<IAgentInfoProvider>(agent))
+            {
+                if (invoked.Add(provider))
+                {
+                    provider.CollectInfo(agentId, agent, info);
+                }
+            }
+        }
+
+        List<T> CollectEnvironmentListeners<T>()
+            where T : class
+        {
+            var seen = new HashSet<object>();
+            var results = new List<T>();
+
+            void AddUnique(List<T> candidates)
+            {
+                foreach (var item in candidates)
+                {
+                    if (seen.Add(item))
+                    {
+                        results.Add(item);
+                    }
+                }
+            }
+
+            var hostCandidates = new List<T>();
+            CollectEnabledComponents(m_Host.gameObject, hostCandidates);
+            CollectHooksInChildren(m_Host.transform, hostCandidates);
+            AddUnique(hostCandidates);
+
+            foreach (var agent in m_Bound.Values)
+            {
+                if (agent == null)
+                {
+                    continue;
+                }
+
+                var agentCandidates = new List<T>();
+                CollectEnabledComponents(agent.gameObject, agentCandidates);
+                CollectHooksInChildren(agent.transform, agentCandidates);
+                AddUnique(agentCandidates);
+            }
+
+            return results;
+        }
+
+        List<T> CollectHostHooks<T>()
+            where T : class
+        {
+            var results = new List<T>();
+            CollectEnabledComponents(m_Host.gameObject, results);
+            CollectHooksInChildren(m_Host.transform, results);
+            return results;
+        }
+
+        internal List<AgentSlotBinding> CollectAgentsUnderHost()
+        {
+            var collected = new List<AgentSlotBinding>();
+            if (!m_Host.gameObject.activeInHierarchy)
+            {
+                return collected;
+            }
+
+            foreach (var found in m_Host.GetComponents<ScholaAgent>())
+            {
+                collected.Add(new AgentSlotBinding(null, found, ""));
+            }
+
+            CollectAgentsInChildren(m_Host.transform, collected);
+            return collected;
+        }
+
+        static void CollectAgentsInChildren(Transform parent, List<AgentSlotBinding> results)
+        {
+            for (var i = 0; i < parent.childCount; i++)
+            {
+                var child = parent.GetChild(i);
+                if (
+                    !child.gameObject.activeInHierarchy
+                    || child.GetComponent<ScholaEnvironmentComponent>() != null
+                )
+                {
+                    continue;
+                }
+
+                foreach (var found in child.GetComponents<ScholaAgent>())
+                {
+                    results.Add(new AgentSlotBinding(null, found, ""));
+                }
+
+                CollectAgentsInChildren(child, results);
+            }
+        }
+
         Dictionary<string, string> BindAgents(
             IReadOnlyList<AgentSlotBinding> slots,
             bool autoCollectWhenEmpty,
@@ -377,13 +825,7 @@ namespace AMD.Schola
             var resolved = slots;
             if ((resolved == null || resolved.Count == 0) && autoCollectWhenEmpty)
             {
-                var collected = new List<AgentSlotBinding>();
-                foreach (var found in m_Host.GetComponentsInChildren<ScholaAgent>())
-                {
-                    collected.Add(new AgentSlotBinding(null, found, ""));
-                }
-
-                resolved = collected;
+                resolved = CollectAgentsUnderHost();
             }
 
             if (resolved == null || resolved.Count == 0)
@@ -413,6 +855,14 @@ namespace AMD.Schola
                 }
 
                 var id = string.IsNullOrWhiteSpace(slot.Id) ? resolveBlankId(slot.Agent) : slot.Id;
+                if (string.IsNullOrWhiteSpace(id))
+                {
+                    throw new InvalidOperationException(
+                        $"{ownerTypeName} on '{m_Host.name}' has an agent with an empty id. "
+                            + "Assign a non-empty id or name the agent GameObject."
+                    );
+                }
+
                 if (m_Bound.ContainsKey(id))
                 {
                     throw new InvalidOperationException(
@@ -429,8 +879,8 @@ namespace AMD.Schola
                 m_Bound.Count > 1
                 && m_Host.GetComponent<ScholaAgent>() == null
                 && (
-                    m_Host.GetComponent<IReward>() != null
-                    || m_Host.GetComponent<IEpisodeStatus>() != null
+                    GetEnabledComponent<IReward>(m_Host.gameObject) != null
+                    || GetEnabledComponent<IEpisodeStatus>(m_Host.gameObject) != null
                 )
             )
             {
@@ -447,9 +897,12 @@ namespace AMD.Schola
 
         void WarnAboutMissingHooks(string ownerTypeName)
         {
+            var hasHostReward = CollectHostHooks<IAgentReward>().Count > 0;
+            var hasHostStatus = CollectHostHooks<IAgentEpisodeStatus>().Count > 0;
+
             foreach (var pair in m_Bound)
             {
-                if (FindHook<IReward>(pair.Value) == null)
+                if (!hasHostReward && FindHooks<IReward>(pair.Value).Count == 0)
                 {
                     Debug.LogWarning(
                         $"{ownerTypeName} agent '{pair.Key}' has no {nameof(IReward)}, "
@@ -458,7 +911,7 @@ namespace AMD.Schola
                     );
                 }
 
-                if (FindHook<IEpisodeStatus>(pair.Value) == null)
+                if (!hasHostStatus && FindHooks<IEpisodeStatus>(pair.Value).Count == 0)
                 {
                     Debug.LogWarning(
                         $"{ownerTypeName} agent '{pair.Key}' has no "
@@ -469,19 +922,65 @@ namespace AMD.Schola
             }
         }
 
-        T FindHook<T>(ScholaAgent agent)
+        List<T> FindHooks<T>(ScholaAgent agent)
             where T : class
         {
-            return agent.GetComponent<T>()
-                ?? FindHookInChildren<T>(agent.transform)
-                ?? (m_Bound.Count == 1 ? m_Host.GetComponentInChildren<T>() : null);
+            var results = new List<T>();
+            CollectEnabledComponents(agent.gameObject, results);
+            CollectHooksInChildren(agent.transform, results);
+            if (results.Count > 0 || m_Bound.Count != 1)
+            {
+                return results;
+            }
+
+            CollectEnabledComponents(m_Host.gameObject, results);
+            CollectHooksInChildren(m_Host.transform, results);
+            return results;
+        }
+
+        static bool IsEnabledHook<T>(T hook)
+            where T : class
+        {
+            if (hook is UnityEngine.Object unityObject && unityObject == null)
+            {
+                return false;
+            }
+
+            return !(hook is Behaviour behaviour) || behaviour.enabled;
+        }
+
+        static T GetEnabledComponent<T>(GameObject gameObject)
+            where T : class
+        {
+            foreach (var candidate in gameObject.GetComponents<T>())
+            {
+                if (IsEnabledHook(candidate))
+                {
+                    return candidate;
+                }
+            }
+
+            return null;
+        }
+
+        static void CollectEnabledComponents<T>(GameObject gameObject, List<T> results)
+            where T : class
+        {
+            foreach (var candidate in gameObject.GetComponents<T>())
+            {
+                if (IsEnabledHook(candidate))
+                {
+                    results.Add(candidate);
+                }
+            }
         }
 
         /// <summary>
-        /// Depth-first search of active descendants. A nested <see cref="ScholaAgent"/> owns
-        /// its own reward and status, so its subtree is not searched for the parent agent.
+        /// Depth-first search of active descendants for enabled hooks. A nested
+        /// <see cref="ScholaAgent"/> or <see cref="ScholaEnvironmentComponent"/> owns its own
+        /// hooks, so its subtree is not searched for another agent.
         /// </summary>
-        static T FindHookInChildren<T>(Transform parent)
+        static void CollectHooksInChildren<T>(Transform parent, List<T> results)
             where T : class
         {
             for (var i = 0; i < parent.childCount; i++)
@@ -490,19 +989,39 @@ namespace AMD.Schola
                 if (
                     !child.gameObject.activeInHierarchy
                     || child.GetComponent<ScholaAgent>() != null
+                    || child.GetComponent<ScholaEnvironmentComponent>() != null
                 )
                 {
                     continue;
                 }
 
-                var hook = child.GetComponent<T>() ?? FindHookInChildren<T>(child);
-                if (hook != null)
-                {
-                    return hook;
-                }
+                CollectEnabledComponents(child.gameObject, results);
+                CollectHooksInChildren(child, results);
+            }
+        }
+
+        void CaptureStartupHierarchy(Transform root)
+        {
+            if (root == null)
+            {
+                return;
             }
 
-            return null;
+            foreach (var target in root.GetComponentsInChildren<Transform>(true))
+            {
+                if (target == null || m_StartupPoseSnapshot.ContainsKey(target))
+                {
+                    continue;
+                }
+
+                m_StartupPoseSnapshot[target] = new TransformSnapshot
+                {
+                    Transform = target,
+                    LocalPosition = target.localPosition,
+                    LocalRotation = target.localRotation,
+                    LocalScale = target.localScale,
+                };
+            }
         }
 
         void SnapshotPoses()
@@ -521,7 +1040,12 @@ namespace AMD.Schola
                 {
                     if (actuator is Component component)
                     {
-                        CapturePose(component.transform, seen);
+                        foreach (
+                            var transform in component.GetComponentsInChildren<Transform>(true)
+                        )
+                        {
+                            CapturePose(transform, seen);
+                        }
                         if (actuator is RotationActuator rotation && rotation.AimTarget != null)
                             CapturePose(rotation.AimTarget, seen);
                     }
@@ -533,6 +1057,12 @@ namespace AMD.Schola
         {
             if (target == null || !seen.Add(target))
             {
+                return;
+            }
+
+            if (m_StartupPoseSnapshot.TryGetValue(target, out var startupPose))
+            {
+                m_PoseSnapshot.Add(startupPose);
                 return;
             }
 

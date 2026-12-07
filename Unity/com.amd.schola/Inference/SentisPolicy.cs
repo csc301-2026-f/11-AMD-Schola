@@ -15,7 +15,7 @@ namespace AMD.Schola
     /// Schola's exporter names each model input after an observation key and each model output
     /// after an action key, so both spaces must be <see cref="DictSpace"/> and their keys must
     /// match the model's input and output names. Supports <see cref="BoxSpace"/> observations
-    /// and Box, Discrete, MultiDiscrete, or MultiBinary actions, one agent per call. Box actions are clamped to the
+    /// and Box, Discrete, or MultiDiscrete actions, one agent per call. MultiBinary actions are not supported. Box actions are clamped to the
     /// action space's bounds, matching how they were clipped during training.
     /// </remarks>
     public sealed class SentisPolicy : IPolicy, IDisposable

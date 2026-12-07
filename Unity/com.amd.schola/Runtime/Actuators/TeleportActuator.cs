@@ -2,6 +2,7 @@
 
 using System;
 using UnityEngine;
+using UnityEngine.Serialization;
 
 namespace AMD.Schola
 {
@@ -32,8 +33,14 @@ namespace AMD.Schola
         [SerializeField]
         Vector3 m_Step = Vector3.one;
 
-        [SerializeField]
-        bool m_LocalSpace;
+        [
+            SerializeField,
+            FormerlySerializedAs("m_LocalSpace"),
+            Tooltip(
+                "Disabled (default): world-space offset. Enabled: offset follows the Rigidbody rotation, or this Transform rotation when no Body is assigned. This is not parent-relative localPosition as in Translate/Position CoordinateSpace.Local."
+            )
+        ]
+        bool m_BodyRelativeOffset;
 
         [SerializeField]
         bool m_ClearVelocity = true;
@@ -68,10 +75,12 @@ namespace AMD.Schola
             get => m_Step;
             set => m_Step = value;
         }
+
+        /// <summary>Use the body/target rotation for action axes, rather than the parent-local position frame.</summary>
         public bool LocalSpace
         {
-            get => m_LocalSpace;
-            set => m_LocalSpace = value;
+            get => m_BodyRelativeOffset;
+            set => m_BodyRelativeOffset = value;
         }
         public bool ClearVelocity
         {
@@ -150,7 +159,7 @@ namespace AMD.Schola
         public void TakeAction(Point action)
         {
             var delta = Vector3.Scale(Read(action), m_Step);
-            if (m_LocalSpace)
+            if (m_BodyRelativeOffset)
                 delta = (m_Body != null ? m_Body.rotation : transform.rotation) * delta;
             if (m_Body == null)
                 transform.position += delta;

@@ -126,6 +126,48 @@ namespace AMD.Schola.Tests.Training
             Assert.That(Handle("reset").ok, Is.True);
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void LegacyStepRejectsPhysicsBeforeApplyingAnyAction(bool singleAgent)
+        {
+            var env = Environment("legacy");
+            if (singleAgent)
+            {
+                var root = m_Objects[0];
+                UnityEngine.Object.DestroyImmediate(root.GetComponent<MultiAgentEnvironment>());
+                var single = root.AddComponent<SingleAgentEnvironment>();
+                single.SetAgent(root.GetComponent<ScholaAgent>());
+                env = single.AsTrainingEnvironment();
+            }
+            env.Initialize();
+            env.Reset();
+            var id = singleAgent ? SingleAgentAdapter.DefaultAgentId : "bot";
+            var action = new DictPoint
+            {
+                Points = { ["movement"] = new BoxPoint { Values = { 1f } } },
+            };
+            var error = Assert.Throws<InvalidOperationException>(() =>
+                env.Step(new Dictionary<string, Point> { [id] = action })
+            );
+            StringAssert.Contains("Dedicated Physics", error.Message);
+            var previous = Physics.simulationMode;
+            try
+            {
+                Physics.simulationMode = SimulationMode.Script;
+                ((IPhasedScholaEnvironment)env).ApplyPhysics(.02f);
+                Physics.Simulate(.02f);
+                Assert.That(
+                    m_Bodies[0].linearVelocity,
+                    Is.EqualTo(Vector3.zero),
+                    "Rejected Step must not store a held movement command."
+                );
+            }
+            finally
+            {
+                Physics.simulationMode = previous;
+            }
+        }
+
         [Test]
         public void SharedSceneAdvancesOnceAndBothActionsPrecedeObservations()
         {

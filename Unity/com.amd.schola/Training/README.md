@@ -17,7 +17,8 @@ Unity follows Unreal's communication strategy: the engine hosts Schola's
   `AsTrainingEnvironment()` before stepping. A **Single Agent Environment**
   wires **`SingleAgent`** via `SingleAgentAdapter.DefaultAgentId`; a **Multi
   Agent Environment** implements `IScholaEnvironment` directly. gRPC threads only
-  enqueue work; `Update` runs at most one request per frame on the main thread.
+  enqueue work; `Update` runs up to `MaxRequestsPerFrame` (default `1`) queued
+  requests per frame on the main thread.
 - `Grpc/GymServiceImpl.cs` implements `StartGymConnector`,
   `RequestTrainingDefinition` and `UpdateState`, mapping protobuf onto
   `TrainingBatchSession` through `ProtoTrainingMapper`, preserving ordered

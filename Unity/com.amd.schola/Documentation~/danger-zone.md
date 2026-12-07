@@ -55,24 +55,24 @@ The builder assigns these references for you. For a scene assembled by hand:
 
 | Object/component | Configuration |
 | --- | --- |
-| Root | Schola Environment, Danger Zone Task, and gRPC Training Server for training |
+| Root | Single Agent Environment, Danger Zone Task, and gRPC Training Server for training |
 | Agent | Position Sensor key `agent_position`, Translate Actuator key `translate` with Max Displacement 0.1, and Schola Agent |
 | Target | Position Sensor key `target_position` |
 | Danger Zone | Position Sensor key `danger_position`, at (0, 0.02, 0) |
 | Schola Agent | Sensors list contains agent, target, and danger sensors; Actuators list contains agent's Translate Actuator |
-| Schola Environment | Agent points to the Schola Agent |
+| Single Agent Environment | Agent points to the Schola Agent (or leave empty to auto-collect the lone child agent) |
 | Danger Zone Task | Agent, Target, and Danger point to their transforms; Danger Radius = 0.8, Arrival Distance = 0.3, Max Steps = 256, Layout Seed = 7 |
-| Inference root | Use Danger Zone Inference with environment, agent, and exported Model assigned |
+| Inference root | Use Danger Zone Inference with Environment and exported Model assigned (or `PolicyRunner` with `Environment` assigned) |
 
 The arena extends to x/z = +/-2.8. The danger visual is a flat cylinder of diameter 1.6. Danger detection checks the complete movement segment against a radius-0.8 circle, so jumping through the circle is also a failure. The agent center determines danger entry. Movement stays at y = 0.25, with the y action projected away before collecting reward/observations. The existing three-value action contract is preserved.
 
 Reward is previous goal distance minus current goal distance, minus 0.005 per step. Success adds 5. Danger entry or leaving the arena subtracts 5 and terminates. Reaching 256 steps truncates. All distances use the x/z plane.
 
-Layout Seed controls the sample's deterministic random layout sequence. The UI's Seed controls PPO. `IScholaEnvironment.Seed` on the built-in environments is currently a no-op, so changing the PPO seed alone does not change the layout sequence. Changing hazard radius, arena dimensions, keys, or reset distributions changes the task and calls for retraining.
+Layout Seed controls the sample's deterministic random layout sequence. The UI's Seed controls PPO. Built-in environments forward `IScholaEnvironment.Seed` and `SetOptions` to `ISeedable` / `IEnvironmentOptions` components and subclass overrides; `DangerZoneTask` uses its own `Layout Seed` field unless `ISeedable` is implemented on it, so changing the PPO seed alone does not change the layout sequence. Changing hazard radius, arena dimensions, keys, or reset distributions changes the task and calls for retraining.
 
 ## Code changes
 
-- `DangerZoneTask.cs` implements rewards, swept danger detection, planar projection, randomized resets, counters, and HUD. Its explicit episode-status reset hook avoids randomizing twice when the environment notifies both interfaces.
+- `DangerZoneTask.cs` implements rewards, swept danger detection, planar projection, randomized resets, counters, and HUD. `EnvironmentAgentBinder` deduplicates `OnEpisodeReset()` so one component implementing both `IReward` and `IEpisodeStatus` does not randomize twice per episode.
 - `DangerZoneInference.cs` uses the existing SentisPolicy and `IScholaEnvironment` Step/Reset for policy execution and automatic episode cycling.
 - `DangerZoneSceneBuilder.cs` builds the training/inference scenes and persistent colored materials. Training uses the gRPC Training Server UI and Python command.
 - `DangerZoneTests.cs` covers reset behavior, observations, swept hazard entry, success, projection, bounds, and truncation.

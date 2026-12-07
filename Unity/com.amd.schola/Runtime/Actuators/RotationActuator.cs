@@ -2,6 +2,7 @@
 
 using System;
 using UnityEngine;
+using UnityEngine.Serialization;
 
 namespace AMD.Schola
 {
@@ -26,8 +27,14 @@ namespace AMD.Schola
         [SerializeField, Min(0), Tooltip("Body: degrees/s². Aim Transform: degrees per decision.")]
         float m_Scale = 90;
 
-        [SerializeField]
-        bool m_LocalSpace = true;
+        [
+            SerializeField,
+            FormerlySerializedAs("m_LocalSpace"),
+            Tooltip(
+                "Enabled (default): torque follows Rigidbody rotation, or aim rotation uses the Aim Target own axes. Disabled: world axes. This is not the parent frame used by Translate/Position CoordinateSpace.Local."
+            )
+        ]
+        bool m_TargetRelativeAxes = true;
         Vector3 m_Input;
 
         public string ActionKey
@@ -58,10 +65,12 @@ namespace AMD.Schola
             get => m_Scale;
             set => m_Scale = value;
         }
+
+        /// <summary>Use the body/target rotation for action axes, rather than the parent-local position frame.</summary>
         public bool LocalSpace
         {
-            get => m_LocalSpace;
-            set => m_LocalSpace = value;
+            get => m_TargetRelativeAxes;
+            set => m_TargetRelativeAxes = value;
         }
 
         public void InitActuator()
@@ -108,7 +117,7 @@ namespace AMD.Schola
             if (m_AimTarget != null)
                 m_AimTarget.Rotate(
                     m_Input * m_Scale,
-                    m_LocalSpace ? UnityEngine.Space.Self : UnityEngine.Space.World
+                    m_TargetRelativeAxes ? UnityEngine.Space.Self : UnityEngine.Space.World
                 );
         }
 
@@ -116,7 +125,8 @@ namespace AMD.Schola
         {
             if (Body != null && !Body.isKinematic)
                 Body.AddTorque(
-                    (m_LocalSpace ? Body.rotation * m_Input : m_Input) * (m_Scale * Mathf.Deg2Rad),
+                    (m_TargetRelativeAxes ? Body.rotation * m_Input : m_Input)
+                        * (m_Scale * Mathf.Deg2Rad),
                     ForceMode.Acceleration
                 );
         }

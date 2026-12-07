@@ -76,6 +76,7 @@ namespace AMD.Schola
         {
             m_Layout = null;
             Validate();
+            RequirePhysicsScene();
             m_Layout = Layout;
         }
 
@@ -115,12 +116,13 @@ namespace AMD.Schola
         public Point CollectObservations()
         {
             Validate();
+            var scene = RequirePhysicsScene();
             Physics.SyncTransforms();
             var point = new BoxPoint();
             var owner = GetComponentInParent<ScholaAgent>();
             for (var i = 0; i < m_RayCount; i++)
             {
-                var hit = Cast(Direction(i), owner);
+                var hit = Cast(scene, Direction(i), owner);
                 foreach (var tag in m_TrackedTags)
                     point.Values.Add(hit.collider != null && hit.collider.tag == tag ? 1 : 0);
                 point.Values.Add(hit.collider != null ? 1 : 0);
@@ -140,11 +142,22 @@ namespace AMD.Schola
             return transform.rotation * (Quaternion.Euler(0, angle, 0) * Vector3.forward);
         }
 
-        RaycastHit Cast(Vector3 direction, ScholaAgent owner)
+        PhysicsScene RequirePhysicsScene()
         {
+            if (!gameObject.scene.IsValid() || !gameObject.scene.isLoaded)
+                throw new InvalidOperationException(
+                    "Raycast Sensor requires a loaded scene with valid 3D physics. Instantiate prefab assets in a loaded scene before initializing or collecting observations."
+                );
             var scene = gameObject.scene.GetPhysicsScene();
             if (!scene.IsValid())
-                return default;
+                throw new InvalidOperationException(
+                    "Raycast Sensor physics scene is invalid. Load a scene with valid 3D physics before collecting observations."
+                );
+            return scene;
+        }
+
+        RaycastHit Cast(PhysicsScene scene, Vector3 direction, ScholaAgent owner)
+        {
             int count;
             while (
                 (
@@ -200,12 +213,17 @@ namespace AMD.Schola
                 || m_MaxDistance <= 0
             )
                 return;
+            if (!gameObject.scene.IsValid() || !gameObject.scene.isLoaded)
+                return;
+            var scene = gameObject.scene.GetPhysicsScene();
+            if (!scene.IsValid())
+                return;
             Physics.SyncTransforms();
             var owner = GetComponentInParent<ScholaAgent>();
             for (var i = 0; i < m_RayCount; i++)
             {
                 var direction = Direction(i);
-                var hit = Cast(direction, owner);
+                var hit = Cast(scene, direction, owner);
                 Gizmos.color = hit.collider != null ? Color.red : Color.green;
                 Gizmos.DrawRay(
                     transform.position,

@@ -2,6 +2,7 @@
 
 using System;
 using NUnit.Framework;
+using UnityEditor;
 using UnityEngine;
 
 namespace AMD.Schola.Tests.Actuators
@@ -121,6 +122,110 @@ namespace AMD.Schola.Tests.Actuators
                 actuator.TakeAction(new MultiDiscretePoint { Values = { 3, 0 } })
             );
             Assert.That(m_Body.position, Is.EqualTo(new Vector3(1, 0, -1)));
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void RelativeMovementAndTeleportFollowBodyRatherThanParent(bool bodyRelative)
+        {
+            var parent = new GameObject("rotated parent");
+            try
+            {
+                parent.transform.rotation = Quaternion.Euler(0, 90, 0);
+                m_Object.transform.SetParent(parent.transform, false);
+                m_Object.transform.rotation = Quaternion.identity;
+                m_Body.rotation = Quaternion.identity;
+                Physics.SyncTransforms();
+                var movement = m_Object.AddComponent<MovementActuator>();
+                movement.LocalSpace = bodyRelative;
+                movement.Axes = ActuatorAxes.Z;
+                movement.InitActuator();
+                movement.TakeAction(Box(1));
+                movement.ApplyPhysics(.02f);
+                Physics.Simulate(.02f);
+                Assert.That(m_Body.linearVelocity.z, Is.GreaterThan(0));
+                Assert.That(m_Body.linearVelocity.x, Is.EqualTo(0).Within(.0001));
+                var teleport = m_Object.AddComponent<TeleportActuator>();
+                teleport.LocalSpace = bodyRelative;
+                teleport.Axes = ActuatorAxes.Z;
+                teleport.InitActuator();
+                var before = m_Body.position;
+                teleport.TakeAction(new MultiDiscretePoint { Values = { 1 } });
+                Assert.That(
+                    ((m_Body.position - before) - Vector3.forward).magnitude,
+                    Is.LessThan(.0001f)
+                );
+            }
+            finally
+            {
+                m_Object.transform.SetParent(null, true);
+                UnityEngine.Object.DestroyImmediate(parent);
+            }
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void TorqueAxesFollowBodyRatherThanParent(bool bodyRelative)
+        {
+            var parent = new GameObject("torque parent");
+            try
+            {
+                parent.transform.rotation = Quaternion.Euler(0, 90, 0);
+                m_Object.transform.SetParent(parent.transform, false);
+                m_Object.transform.rotation = Quaternion.identity;
+                m_Body.rotation = Quaternion.identity;
+                Physics.SyncTransforms();
+                var rotation = m_Object.AddComponent<RotationActuator>();
+                rotation.LocalSpace = bodyRelative;
+                rotation.Axes = ActuatorAxes.Z;
+                rotation.InitActuator();
+                rotation.TakeAction(Box(1));
+                rotation.ApplyPhysics(.02f);
+                Physics.Simulate(.02f);
+                Assert.That(m_Body.angularVelocity.z, Is.GreaterThan(0));
+                Assert.That(m_Body.angularVelocity.x, Is.EqualTo(0).Within(.0001));
+            }
+            finally
+            {
+                m_Object.transform.SetParent(null, true);
+                UnityEngine.Object.DestroyImmediate(parent);
+            }
+        }
+
+        [TestCase(typeof(MovementActuator), "m_BodyRelativeAxes", false)]
+        [TestCase(typeof(RotationActuator), "m_TargetRelativeAxes", false)]
+        [TestCase(typeof(TeleportActuator), "m_BodyRelativeOffset", true)]
+        public void RenamedFrameSettingsPreserveSerializedLocalSpace(
+            Type type,
+            string field,
+            bool value
+        )
+        {
+            var actuator = m_Object.AddComponent(type);
+            var path = AssetDatabase.GenerateUniqueAssetPath("Assets/ScholaLegacyActuator.prefab");
+            try
+            {
+                var serialized = new SerializedObject(actuator);
+                serialized.FindProperty(field).boolValue = value;
+                serialized.ApplyModifiedPropertiesWithoutUndo();
+                PrefabUtility.SaveAsPrefabAsset(m_Object, path);
+                var yaml = System.IO.File.ReadAllText(path).Replace(field + ":", "m_LocalSpace:");
+                System.IO.File.WriteAllText(path, yaml);
+                AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+                var reloaded = AssetDatabase.LoadAssetAtPath<GameObject>(path).GetComponent(type);
+                Assert.That(
+                    (bool)type.GetProperty("LocalSpace").GetValue(reloaded),
+                    Is.EqualTo(value)
+                );
+                Assert.That(
+                    new SerializedObject(reloaded).FindProperty(field).boolValue,
+                    Is.EqualTo(value)
+                );
+            }
+            finally
+            {
+                AssetDatabase.DeleteAsset(path);
+            }
         }
 
         [Test]

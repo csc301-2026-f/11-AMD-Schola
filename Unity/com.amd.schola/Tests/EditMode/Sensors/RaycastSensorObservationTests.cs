@@ -2,6 +2,7 @@
 
 using System;
 using NUnit.Framework;
+using UnityEditor;
 using UnityEngine;
 
 namespace AMD.Schola.Tests.Sensors
@@ -124,6 +125,31 @@ namespace AMD.Schola.Tests.Sensors
                 Observe().Values.TrueForAll(v => float.IsFinite(v) && v >= 0 && v <= 1),
                 Is.True
             );
+        }
+
+        [Test]
+        public void PrefabAssetCannotSynthesizeEmptyRayObservations()
+        {
+            var path = AssetDatabase.GenerateUniqueAssetPath("Assets/ScholaInvalidRaycast.prefab");
+            try
+            {
+                var prefab = PrefabUtility.SaveAsPrefabAsset(m_Root, path);
+                var sensor = prefab.GetComponent<RaycastSensor>();
+                StringAssert.Contains(
+                    "loaded scene",
+                    Assert.Throws<InvalidOperationException>(() => sensor.InitSensor()).Message
+                );
+                StringAssert.Contains(
+                    "loaded scene",
+                    Assert
+                        .Throws<InvalidOperationException>(() => sensor.CollectObservations())
+                        .Message
+                );
+            }
+            finally
+            {
+                AssetDatabase.DeleteAsset(path);
+            }
         }
 
         [Test]

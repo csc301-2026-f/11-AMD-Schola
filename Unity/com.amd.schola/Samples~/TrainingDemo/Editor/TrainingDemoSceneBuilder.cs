@@ -117,9 +117,23 @@ namespace AMD.Schola.Samples.TrainingDemo.Editor
         [MenuItem("Tools/Schola/Create Multi-Agent Training Demo Scene")]
         public static void CreateMultiAgentScene()
         {
-            if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
+            if (EditorApplication.isPlayingOrWillChangePlaymode)
+            {
+                Debug.LogWarning("Stop Play Mode before creating a Schola scene.");
                 return;
-            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            }
+            var path = EditorUtility.SaveFilePanelInProject(
+                "Save Schola Multi-Agent Scene",
+                "ScholaMultiAgentTrainingDemo",
+                "unity",
+                "Save under Assets."
+            );
+            if (
+                string.IsNullOrEmpty(path)
+                || !EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()
+            )
+                return;
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             var root = new GameObject("Schola Multi-Agent Training Environment");
             var environment = root.AddComponent<MultiAgentEnvironment>();
             var lanes = new[] { -1.5f, 1.5f };
@@ -147,8 +161,9 @@ namespace AMD.Schola.Samples.TrainingDemo.Editor
             AddCameraAndLight(new Vector3(0, 6, -8));
             Selection.activeGameObject = root;
             EditorSceneManager.MarkSceneDirty(root.scene);
+            EditorSceneManager.SaveScene(scene, path);
             Debug.Log(
-                "Schola Multi-Agent Training Demo ready. Save the scene, enter Play Mode, then run schola unity train."
+                "Schola Multi-Agent Training Demo ready. Enter Play Mode, then run schola unity train."
             );
         }
 

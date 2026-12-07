@@ -27,6 +27,7 @@ namespace AMD.Schola.Training
     /// Native Grpc.Core plugins are Editor-only in v1.
     /// </remarks>
     [DisallowMultipleComponent]
+    [DefaultExecutionOrder(100)]
     [AddComponentMenu("Schola/gRPC Training Server")]
     public sealed class GrpcTrainingServer : MonoBehaviour
     {
@@ -81,6 +82,15 @@ namespace AMD.Schola.Training
             set => m_PhysicsSubsteps = value;
         }
 
+        [
+            SerializeField,
+            Min(1),
+            Tooltip(
+                "Maximum gRPC requests processed per Update frame. Increase for faster synchronous Transform-only training."
+            )
+        ]
+        int m_MaxRequestsPerFrame = 1;
+
         [SerializeField]
         bool m_RunScriptOnPlay;
 
@@ -94,6 +104,7 @@ namespace AMD.Schola.Training
         readonly ConcurrentQueue<Pending> m_Requests = new ConcurrentQueue<Pending>();
         readonly object m_RequestLock = new object();
         volatile bool m_Running;
+        bool m_HasStarted;
         int m_TimeoutMilliseconds;
 
         sealed class Pending
@@ -188,13 +199,26 @@ namespace AMD.Schola.Training
             set => m_RunScriptOnPlay = value;
         }
 
+        public int MaxRequestsPerFrame
+        {
+            get => Math.Max(1, m_MaxRequestsPerFrame);
+            set => m_MaxRequestsPerFrame = Math.Max(1, value);
+        }
+
         public TrainingScriptSettings ScriptSettings => m_ScriptSettings;
 
         public bool IsScriptRunning => m_Script != null && m_Script.IsRunning;
 
+        void Start()
+        {
+            m_HasStarted = true;
+            if (Application.isPlaying)
+                StartServer();
+        }
+
         void OnEnable()
         {
-            if (Application.isPlaying)
+            if (m_HasStarted && Application.isPlaying)
                 StartServer();
         }
 
@@ -210,7 +234,8 @@ namespace AMD.Schola.Training
                 );
             else
             {
-                if (m_Environment == null)
+                var environment = m_Environment;
+                if (environment == null)
                 {
                     var views = GetComponents<ScholaEnvironmentComponent>();
                     if (views.Length > 1)
@@ -219,14 +244,14 @@ namespace AMD.Schola.Training
                                 + "(Single Agent Environment and Multi Agent Environment). "
                                 + "Remove one, or assign Environment / Environments explicitly."
                         );
-                    m_Environment = views.Length == 1 ? views[0] : null;
+                    environment = views.Length == 1 ? views[0] : null;
                 }
-                if (m_Environment == null)
+                if (environment == null)
                     throw new InvalidOperationException(
                         "Assign a Single Agent Environment or Multi Agent Environment to the gRPC training server."
                     );
                 StartServer(
-                    m_Environment.AsTrainingEnvironment(),
+                    environment.AsTrainingEnvironment(),
                     ResolvePort(m_Port),
                     m_RequestTimeoutSeconds
                 );
@@ -418,22 +443,30 @@ namespace AMD.Schola.Training
             return error.GetBaseException().Message;
         }
 
-        void Update() => PumpRequests();
+        void Update() => PumpRequests(m_MaxRequestsPerFrame);
 
-        public void PumpRequests()
+        public void PumpRequests() => PumpRequests(1);
+
+        public int PumpRequests(int maxRequests)
         {
-            if (!m_Running || !m_Requests.TryDequeue(out var pending))
-                return;
-            if (Interlocked.CompareExchange(ref pending.State, 1, 0) != 0)
-                return;
-            try
+            var limit = Math.Max(1, maxRequests);
+            var processed = 0;
+            while (processed < limit && m_Running && m_Requests.TryDequeue(out var pending))
             {
-                pending.Reply.TrySetResult(pending.Work());
+                if (Interlocked.CompareExchange(ref pending.State, 1, 0) != 0)
+                    continue;
+                processed++;
+                try
+                {
+                    pending.Reply.TrySetResult(pending.Work());
+                }
+                catch (Exception error)
+                {
+                    pending.Reply.TrySetException(error);
+                }
             }
-            catch (Exception error)
-            {
-                pending.Reply.TrySetException(error);
-            }
+
+            return processed;
         }
 
         internal async Task<T> RunOnMainThread<T>(ServerCallContext context, Func<T> work)

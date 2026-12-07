@@ -2,6 +2,7 @@
 
 using System;
 using UnityEngine;
+using UnityEngine.Serialization;
 
 namespace AMD.Schola
 {
@@ -20,8 +21,14 @@ namespace AMD.Schola
         [SerializeField, Min(0)]
         float m_Acceleration = 10;
 
-        [SerializeField]
-        bool m_LocalSpace = true;
+        [
+            SerializeField,
+            FormerlySerializedAs("m_LocalSpace"),
+            Tooltip(
+                "Enabled (default): force axes follow the Rigidbody rotation. Disabled: world axes. This is not parent-relative localPosition as in Translate/Position CoordinateSpace.Local."
+            )
+        ]
+        bool m_BodyRelativeAxes = true;
         Vector3 m_Input;
 
         public string ActionKey
@@ -44,10 +51,12 @@ namespace AMD.Schola
             get => m_Acceleration;
             set => m_Acceleration = value;
         }
+
+        /// <summary>Use the body/target rotation for action axes, rather than the parent-local position frame.</summary>
         public bool LocalSpace
         {
-            get => m_LocalSpace;
-            set => m_LocalSpace = value;
+            get => m_BodyRelativeAxes;
+            set => m_BodyRelativeAxes = value;
         }
 
         public void InitActuator()
@@ -86,7 +95,7 @@ namespace AMD.Schola
         {
             if (m_Body != null && !m_Body.isKinematic)
                 m_Body.AddForce(
-                    (m_LocalSpace ? m_Body.rotation * m_Input : m_Input) * m_Acceleration,
+                    (m_BodyRelativeAxes ? m_Body.rotation * m_Input : m_Input) * m_Acceleration,
                     ForceMode.Acceleration
                 );
         }

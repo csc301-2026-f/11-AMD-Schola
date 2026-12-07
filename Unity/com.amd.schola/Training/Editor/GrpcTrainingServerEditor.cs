@@ -17,10 +17,14 @@ namespace AMD.Schola.Training.Editor
         {
             serializedObject.Update();
 
+            var environmentsProp = serializedObject.FindProperty("m_Environments");
+            var environmentProp = serializedObject.FindProperty("m_Environment");
+
             using (new EditorGUI.DisabledScope(((GrpcTrainingServer)target).IsRunning))
             {
-                EditorGUILayout.PropertyField(serializedObject.FindProperty("m_Environments"));
-                EditorGUILayout.PropertyField(serializedObject.FindProperty("m_Environment"));
+                EditorGUILayout.PropertyField(environmentsProp);
+                using (new EditorGUI.DisabledScope(environmentsProp.arraySize > 0))
+                    EditorGUILayout.PropertyField(environmentProp);
                 EditorGUILayout.PropertyField(serializedObject.FindProperty("m_DedicatedPhysics"));
                 if (serializedObject.FindProperty("m_DedicatedPhysics").boolValue)
                 {
@@ -36,12 +40,22 @@ namespace AMD.Schola.Training.Editor
                     );
                 }
             }
+
+            if (environmentsProp.arraySize > 0 && environmentProp.objectReferenceValue != null)
+            {
+                EditorGUILayout.HelpBox(
+                    "Environments is populated, so the single Environment field is ignored.",
+                    MessageType.Warning
+                );
+            }
+
             EditorGUILayout.HelpBox(
                 "Environment ids follow the Environments list order. With an empty list, Environment or the local component serves as environment 0.",
                 MessageType.Info
             );
             EditorGUILayout.PropertyField(serializedObject.FindProperty("m_Port"));
             EditorGUILayout.PropertyField(serializedObject.FindProperty("m_RequestTimeoutSeconds"));
+            EditorGUILayout.PropertyField(serializedObject.FindProperty("m_MaxRequestsPerFrame"));
             EditorGUILayout.HelpBox(
                 "Editor-hosted GymService (default port 8000). Override with -ScholaPort=. "
                     + "Train with: schola unity train --port <port>. "

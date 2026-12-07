@@ -106,5 +106,21 @@ namespace AMD.Schola.Tests.Environment
 
             Assert.That(state.Reward, Is.EqualTo(0f));
         }
+
+        [Test]
+        public void Step_MultipleRewards_AreSummed()
+        {
+            m_Fixture.Reward.Reward = 1.5f;
+            var bonus =
+                m_Fixture.AgentGo.AddComponent<ScholaEnvironmentTestFixture.ScriptedReward>();
+            bonus.Reward = 2.25f;
+
+            var state = m_Fixture.Step(m_Fixture.TranslateAction(0.1f));
+
+            Assert.That(
+                state.Reward,
+                Is.EqualTo(3.75f).Within(ScholaEnvironmentTestFixture.Tolerance)
+            );
+        }
     }
 }

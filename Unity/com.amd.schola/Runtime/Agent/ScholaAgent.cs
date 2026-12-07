@@ -13,6 +13,7 @@ namespace AMD.Schola
     /// Sensors and actuators are any MonoBehaviour components implementing
     /// <see cref="ISensor"/> or <see cref="IActuator"/>.
     /// </summary>
+    [AddComponentMenu("Schola/Schola Agent")]
     public sealed class ScholaAgent : MonoBehaviour, IAgent
     {
         // Unity cannot serialize interface-typed lists. The field names must not change, so

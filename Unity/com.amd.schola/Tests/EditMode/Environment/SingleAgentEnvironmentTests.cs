@@ -141,5 +141,159 @@ namespace AMD.Schola.Tests.Environment
                 definitions[SingleAgentAdapter.DefaultAgentId].ObservationSpace;
             Assert.That(obsSpace.Spaces.ContainsKey("second_position"), Is.True);
         }
+
+        [Test]
+        public void SingleAgentApi_InitializeResetStep_WorksWithoutDictionaryBoilerplate()
+        {
+            var definition = m_Environment.Initialize();
+            Assert.That(definition, Is.Not.Null);
+
+            var initial = m_Environment.ResetEnvironment();
+            var startPos = ScholaEnvironmentTestFixture.PositionFromObservations(
+                initial.Observations
+            );
+            Assert.That(
+                startPos.x,
+                Is.EqualTo(ScholaEnvironmentTestFixture.StartPose.x)
+                    .Within(ScholaEnvironmentTestFixture.Tolerance)
+            );
+
+            var action = new DictPoint
+            {
+                Points =
+                {
+                    [ScholaEnvironmentTestFixture.TranslateKey] = new BoxPoint
+                    {
+                        Values = { 0.5f, 0f, 0f },
+                    },
+                },
+            };
+            var state = m_Environment.Step(action);
+            var movedPos = ScholaEnvironmentTestFixture.PositionFromObservations(
+                state.Observations
+            );
+            Assert.That(
+                movedPos.x,
+                Is.EqualTo(ScholaEnvironmentTestFixture.StartPose.x + 0.5f)
+                    .Within(ScholaEnvironmentTestFixture.Tolerance)
+            );
+        }
+
+        [Test]
+        public void Initialize_AutoCollectsSingleChildAgentWhenUnassigned()
+        {
+            m_Environment.SetAgent(null);
+
+            var definitions = m_Environment.AsTrainingEnvironment().Initialize();
+
+            Assert.That(
+                definitions.Keys,
+                Is.EquivalentTo(new[] { SingleAgentAdapter.DefaultAgentId })
+            );
+        }
+
+        [Test]
+        public void Initialize_MultipleChildAgentsWhenUnassigned_Throws()
+        {
+            m_Environment.SetAgent(null);
+            var extraGo = new GameObject("ExtraAgent");
+            extraGo.transform.SetParent(m_Root.transform);
+            extraGo.AddComponent<ScholaAgent>();
+
+            Assert.Throws<InvalidOperationException>(() =>
+                m_Environment.AsTrainingEnvironment().Initialize()
+            );
+        }
+
+        public sealed class RecordingSingleAgentEnvironment : SingleAgentEnvironment
+        {
+            public readonly List<string> Events = new List<string>();
+            public int? LastSeed;
+            public IReadOnlyDictionary<string, string> LastOptions;
+
+            protected override void OnSeed(int seed)
+            {
+                LastSeed = seed;
+                Events.Add("seed");
+            }
+
+            protected override void OnSetOptions(IReadOnlyDictionary<string, string> options)
+            {
+                LastOptions = options;
+                Events.Add("options");
+            }
+
+            protected override void OnBeforeReset() => Events.Add("before_reset");
+
+            protected override void OnAfterReset(
+                IReadOnlyDictionary<string, InitialAgentState> states
+            ) => Events.Add("after_reset");
+
+            protected override void OnBeforeStep(IReadOnlyDictionary<string, Point> actions) =>
+                Events.Add("before_step");
+
+            protected override void OnAfterStep(IReadOnlyDictionary<string, AgentState> states) =>
+                Events.Add("after_step");
+        }
+
+        [Test]
+        public void Subclass_ReceivesLifecycleSeedAndOptionsCallbacks()
+        {
+            var customRoot = new GameObject("CustomSingleEnv");
+            try
+            {
+                var customEnv = customRoot.AddComponent<RecordingSingleAgentEnvironment>();
+                var agentGo = new GameObject("Agent");
+                agentGo.transform.SetParent(customRoot.transform);
+                var sensor = agentGo.AddComponent<PositionSensor>();
+                sensor.ObservationKey = ScholaEnvironmentTestFixture.PositionKey;
+                var actuator = agentGo.AddComponent<TranslateActuator>();
+                actuator.ActionKey = ScholaEnvironmentTestFixture.TranslateKey;
+                agentGo.AddComponent<ScholaEnvironmentTestFixture.ScriptedReward>();
+                agentGo.AddComponent<ScholaEnvironmentTestFixture.ScriptedEpisodeStatus>();
+                var agent = agentGo.AddComponent<ScholaAgent>();
+                agent.SetSensors(new[] { sensor });
+                agent.SetActuators(new[] { actuator });
+                customEnv.SetAgent(agent);
+
+                customEnv.Initialize();
+                customEnv.Seed(42);
+                customEnv.SetOptions(new Dictionary<string, string> { ["mode"] = "hard" });
+                customEnv.ResetEnvironment();
+                customEnv.Step(
+                    new DictPoint
+                    {
+                        Points =
+                        {
+                            [ScholaEnvironmentTestFixture.TranslateKey] = new BoxPoint
+                            {
+                                Values = { 0f, 0f, 0f },
+                            },
+                        },
+                    }
+                );
+
+                Assert.That(customEnv.LastSeed, Is.EqualTo(42));
+                Assert.That(customEnv.LastOptions["mode"], Is.EqualTo("hard"));
+                Assert.That(
+                    customEnv.Events,
+                    Is.EqualTo(
+                        new[]
+                        {
+                            "seed",
+                            "options",
+                            "before_reset",
+                            "after_reset",
+                            "before_step",
+                            "after_step",
+                        }
+                    )
+                );
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(customRoot);
+            }
+        }
     }
 }

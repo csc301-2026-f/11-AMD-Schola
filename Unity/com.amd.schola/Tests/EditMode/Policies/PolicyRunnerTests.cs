@@ -178,6 +178,73 @@ namespace AMD.Schola.Tests.Policies
             );
         }
 
+        public sealed class TerminateAfterStepsStatus : MonoBehaviour, IEpisodeStatus
+        {
+            public int TerminateOnStep = 2;
+            public int Steps;
+            public int Resets;
+
+            public void OnEpisodeReset()
+            {
+                Steps = 0;
+                Resets++;
+            }
+
+            public void GetStatus(out bool terminated, out bool truncated)
+            {
+                Steps++;
+                terminated = Steps >= TerminateOnStep;
+                truncated = false;
+            }
+        }
+
+        [Test]
+        public void EnvironmentMode_StepsAndAutoResetsWhenEpisodeEnds()
+        {
+            var startPosition = new Vector3(2f, 0f, 0f);
+            m_AgentObject.transform.position = startPosition;
+            var environment = m_RunnerObject.AddComponent<SingleAgentEnvironment>();
+            environment.SetAgent(m_Agent);
+            var status = m_AgentObject.AddComponent<TerminateAfterStepsStatus>();
+            status.TerminateOnStep = 2;
+
+            m_Runner.Environment = environment;
+            m_Runner.AutoResetOnEpisodeEnd = true;
+            m_Runner.ResetDelaySeconds = 0f;
+            m_Runner.Model = LoadModel(ReachTargetPath);
+
+            Assert.That(m_Runner.StartRunning(), Is.True);
+            Assert.That(status.Resets, Is.EqualTo(1));
+
+            RunUpdate();
+            Assert.That(m_AgentObject.transform.position, Is.Not.EqualTo(startPosition));
+            Assert.That(status.Resets, Is.EqualTo(1));
+
+            RunUpdate();
+            Assert.That(status.Resets, Is.EqualTo(2));
+            Assert.That(m_AgentObject.transform.position, Is.EqualTo(startPosition));
+            Assert.That(m_Runner.IsRunning, Is.True);
+        }
+
+        [Test]
+        public void EnvironmentMode_AutoResetDisabled_StopsWhenEpisodeEnds()
+        {
+            m_AgentObject.transform.position = new Vector3(2f, 0f, 0f);
+            var environment = m_RunnerObject.AddComponent<SingleAgentEnvironment>();
+            environment.SetAgent(m_Agent);
+            var status = m_AgentObject.AddComponent<TerminateAfterStepsStatus>();
+            status.TerminateOnStep = 1;
+
+            m_Runner.Environment = environment;
+            m_Runner.AutoResetOnEpisodeEnd = false;
+            m_Runner.Model = LoadModel(ReachTargetPath);
+
+            Assert.That(m_Runner.StartRunning(), Is.True);
+
+            RunUpdate();
+            Assert.That(m_Runner.IsRunning, Is.False);
+        }
+
         // Update is private and Unity does not call it in Edit Mode, so call it directly.
         void RunUpdate()
         {

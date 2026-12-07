@@ -38,16 +38,20 @@ namespace AMD.Schola
 
         internal void CaptureStartupPoses()
         {
-            if (m_Environment.Agent == null)
+            var agent = m_Environment.Agent;
+            if (agent == null)
             {
-                return;
+                var discovered = m_Binder.CollectAgentsUnderHost();
+                if (discovered.Count != 1)
+                {
+                    return;
+                }
+
+                agent = discovered[0].Value;
             }
 
             m_Binder.CaptureStartupPoses(
-                new[]
-                {
-                    new KeyValuePair<string, ScholaAgent>(DefaultAgentId, m_Environment.Agent),
-                },
+                new[] { new KeyValuePair<string, ScholaAgent>(DefaultAgentId, agent) },
                 autoCollectWhenEmpty: false
             );
         }
@@ -66,20 +70,33 @@ namespace AMD.Schola
         {
             SyncConfigVersion();
 
-            if (m_Environment.Agent == null)
+            var agent = m_Environment.Agent;
+            if (agent == null)
             {
-                throw new InvalidOperationException(
-                    $"{nameof(SingleAgentEnvironment)} on '{m_Environment.name}' has no "
-                        + $"{nameof(ScholaAgent)}. Assign one with {nameof(SingleAgentEnvironment.SetAgent)} "
-                        + "or the Agent field."
-                );
+                var discovered = m_Binder.CollectAgentsUnderHost();
+                if (discovered.Count == 0)
+                {
+                    throw new InvalidOperationException(
+                        $"{nameof(SingleAgentEnvironment)} on '{m_Environment.name}' has no "
+                            + $"{nameof(ScholaAgent)}. Assign one with {nameof(SingleAgentEnvironment.SetAgent)} "
+                            + "or the Agent field, or place one under this GameObject."
+                    );
+                }
+
+                if (discovered.Count > 1)
+                {
+                    throw new InvalidOperationException(
+                        $"{nameof(SingleAgentEnvironment)} on '{m_Environment.name}' found "
+                            + $"{discovered.Count} {nameof(ScholaAgent)} components under it. "
+                            + $"Assign one in the Agent field or use {nameof(MultiAgentEnvironment)}."
+                    );
+                }
+
+                agent = discovered[0].Value;
             }
 
             return m_Binder.Initialize(
-                new[]
-                {
-                    new KeyValuePair<string, ScholaAgent>(DefaultAgentId, m_Environment.Agent),
-                },
+                new[] { new KeyValuePair<string, ScholaAgent>(DefaultAgentId, agent) },
                 autoCollectWhenEmpty: false,
                 resolveBlankId: _ => DefaultAgentId,
                 ownerTypeName: nameof(SingleAgentEnvironment)

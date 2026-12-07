@@ -19,7 +19,7 @@ namespace AMD.Schola
     /// </remarks>
     [DisallowMultipleComponent]
     [AddComponentMenu("Schola/Multi Agent Environment")]
-    public sealed class MultiAgentEnvironment : ScholaEnvironmentComponent, IScholaEnvironment
+    public class MultiAgentEnvironment : ScholaEnvironmentComponent, IScholaEnvironment
     {
         [Serializable]
         sealed class AgentSlot
@@ -35,6 +35,9 @@ namespace AMD.Schola
         EnvironmentAgentBinder m_Binder;
 
         EnvironmentAgentBinder Binder => m_Binder ??= new EnvironmentAgentBinder(this);
+
+        /// <summary>Snapshot of the configured agent slots in registration order.</summary>
+        public IReadOnlyList<KeyValuePair<string, ScholaAgent>> Agents => SnapshotSlots();
 
         /// <summary>Registers <paramref name="agent"/> under <paramref name="id"/>.</summary>
         public void AddAgent(string id, ScholaAgent agent)
@@ -129,7 +132,7 @@ namespace AMD.Schola
         /// <inheritdoc />
         public override IScholaEnvironment AsTrainingEnvironment() => this;
 
-        void Awake()
+        protected virtual void Awake()
         {
             if (Application.isPlaying)
             {
@@ -137,7 +140,7 @@ namespace AMD.Schola
             }
         }
 
-        void OnValidate()
+        protected virtual void OnValidate()
         {
             if (!Application.isPlaying)
             {

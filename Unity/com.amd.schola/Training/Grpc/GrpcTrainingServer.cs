@@ -50,6 +50,15 @@ namespace AMD.Schola.Training
         [SerializeField]
         int m_RequestTimeoutSeconds = 30;
 
+        [
+            SerializeField,
+            Min(1),
+            Tooltip(
+                "Maximum gRPC requests processed per Update frame. Increase for faster synchronous Transform-only training."
+            )
+        ]
+        int m_MaxRequestsPerFrame = 1;
+
         [SerializeField]
         bool m_RunScriptOnPlay;
 
@@ -156,6 +165,12 @@ namespace AMD.Schola.Training
         {
             get => m_RunScriptOnPlay;
             set => m_RunScriptOnPlay = value;
+        }
+
+        public int MaxRequestsPerFrame
+        {
+            get => Math.Max(1, m_MaxRequestsPerFrame);
+            set => m_MaxRequestsPerFrame = Math.Max(1, value);
         }
 
         public TrainingScriptSettings ScriptSettings => m_ScriptSettings;
@@ -334,22 +349,30 @@ namespace AMD.Schola.Training
             }
         }
 
-        void Update() => PumpRequests();
+        void Update() => PumpRequests(m_MaxRequestsPerFrame);
 
-        public void PumpRequests()
+        public void PumpRequests() => PumpRequests(1);
+
+        public int PumpRequests(int maxRequests)
         {
-            if (!m_Running || !m_Requests.TryDequeue(out var pending))
-                return;
-            if (Interlocked.CompareExchange(ref pending.State, 1, 0) != 0)
-                return;
-            try
+            var limit = Math.Max(1, maxRequests);
+            var processed = 0;
+            while (processed < limit && m_Running && m_Requests.TryDequeue(out var pending))
             {
-                pending.Reply.TrySetResult(pending.Work());
+                if (Interlocked.CompareExchange(ref pending.State, 1, 0) != 0)
+                    continue;
+                processed++;
+                try
+                {
+                    pending.Reply.TrySetResult(pending.Work());
+                }
+                catch (Exception error)
+                {
+                    pending.Reply.TrySetException(error);
+                }
             }
-            catch (Exception error)
-            {
-                pending.Reply.TrySetException(error);
-            }
+
+            return processed;
         }
 
         internal async Task<T> RunOnMainThread<T>(ServerCallContext context, Func<T> work)

@@ -20,7 +20,7 @@ namespace AMD.Schola
             public Vector3 LocalScale;
         }
 
-        readonly MonoBehaviour m_Host;
+        readonly ScholaEnvironmentComponent m_Host;
         readonly Dictionary<string, ScholaAgent> m_Bound = new Dictionary<string, ScholaAgent>(
             StringComparer.Ordinal
         );
@@ -31,8 +31,10 @@ namespace AMD.Schola
             new Dictionary<Transform, TransformSnapshot>();
         Dictionary<string, InteractionDefinition> m_Definitions;
         bool m_Initialized;
+        bool m_WarnedUnhandledSeed;
+        bool m_WarnedUnhandledOptions;
 
-        public EnvironmentAgentBinder(MonoBehaviour host)
+        public EnvironmentAgentBinder(ScholaEnvironmentComponent host)
         {
             m_Host = host ?? throw new ArgumentNullException(nameof(host));
         }
@@ -186,12 +188,48 @@ namespace AMD.Schola
 
         public void Seed(int seed)
         {
-            _ = seed;
+            var handled = m_Host.HasSeedOverride;
+            m_Host.NotifySeed(seed);
+
+            var listeners = CollectEnvironmentListeners<ISeedable>();
+            foreach (var listener in listeners)
+            {
+                listener.OnSeed(seed);
+                handled = true;
+            }
+
+            if (!handled && !m_WarnedUnhandledSeed)
+            {
+                m_WarnedUnhandledSeed = true;
+                Debug.LogWarning(
+                    $"{m_Host.GetType().Name} on '{m_Host.name}' received Seed({seed}), "
+                        + $"but no {nameof(ISeedable)} component or OnSeed override handled it.",
+                    m_Host
+                );
+            }
         }
 
         public void SetOptions(IReadOnlyDictionary<string, string> options)
         {
-            _ = options;
+            var handled = m_Host.HasOptionsOverride;
+            m_Host.NotifySetOptions(options);
+
+            var listeners = CollectEnvironmentListeners<IEnvironmentOptions>();
+            foreach (var listener in listeners)
+            {
+                listener.OnSetOptions(options);
+                handled = true;
+            }
+
+            if (!handled && options != null && options.Count > 0 && !m_WarnedUnhandledOptions)
+            {
+                m_WarnedUnhandledOptions = true;
+                Debug.LogWarning(
+                    $"{m_Host.GetType().Name} on '{m_Host.name}' received reset options, "
+                        + $"but no {nameof(IEnvironmentOptions)} component or OnSetOptions override handled them.",
+                    m_Host
+                );
+            }
         }
 
         public IReadOnlyDictionary<string, InitialAgentState> Reset(string ownerTypeName)
@@ -208,30 +246,98 @@ namespace AMD.Schola
                 }
             }
 
+            m_Host.NotifyBeforeReset();
             RestorePoses();
-            var resetHooks = new HashSet<object>();
-            foreach (var agent in m_Bound.Values)
-            {
-                var reward = FindHook<IReward>(agent);
-                var status = FindHook<IEpisodeStatus>(agent);
-                if (reward != null && resetHooks.Add(reward))
-                {
-                    reward.OnEpisodeReset();
-                }
 
-                // One component often implements both interfaces and must be reset only once.
-                if (status != null && resetHooks.Add(status))
+            // Deduplicate so one component implementing multiple resettable interfaces is
+            // reset only once per episode.
+            var resetHooks = new HashSet<object>();
+
+            foreach (var hostReward in CollectHostHooks<IAgentReward>())
+            {
+                if (resetHooks.Add(hostReward))
                 {
-                    status.OnEpisodeReset();
+                    hostReward.OnEpisodeReset();
                 }
             }
 
+            foreach (var hostStatus in CollectHostHooks<IAgentEpisodeStatus>())
+            {
+                if (resetHooks.Add(hostStatus))
+                {
+                    hostStatus.OnEpisodeReset();
+                }
+            }
+
+            foreach (var hostResettable in CollectHostHooks<IEpisodeResettable>())
+            {
+                if (resetHooks.Add(hostResettable))
+                {
+                    hostResettable.OnEpisodeReset();
+                }
+            }
+
+            foreach (var agent in m_Bound.Values)
+            {
+                foreach (var sensor in agent.Sensors)
+                {
+                    if (
+                        sensor is IEpisodeResettable resettable
+                        && IsEnabledHook(resettable)
+                        && resetHooks.Add(resettable)
+                    )
+                    {
+                        resettable.OnEpisodeReset();
+                    }
+                }
+
+                foreach (var actuator in agent.Actuators)
+                {
+                    if (
+                        actuator is IEpisodeResettable resettable
+                        && IsEnabledHook(resettable)
+                        && resetHooks.Add(resettable)
+                    )
+                    {
+                        resettable.OnEpisodeReset();
+                    }
+                }
+
+                foreach (var reward in FindHooks<IReward>(agent))
+                {
+                    if (resetHooks.Add(reward))
+                    {
+                        reward.OnEpisodeReset();
+                    }
+                }
+
+                foreach (var status in FindHooks<IEpisodeStatus>(agent))
+                {
+                    if (resetHooks.Add(status))
+                    {
+                        status.OnEpisodeReset();
+                    }
+                }
+
+                foreach (var resettable in FindHooks<IEpisodeResettable>(agent))
+                {
+                    if (resetHooks.Add(resettable))
+                    {
+                        resettable.OnEpisodeReset();
+                    }
+                }
+            }
+
+            var hostInfoProviders = CollectHostHooks<IAgentInfoProvider>();
             var initial = new Dictionary<string, InitialAgentState>(m_Bound.Count);
             foreach (var pair in m_Bound)
             {
-                initial[pair.Key] = new InitialAgentState { Observations = pair.Value.Observe() };
+                var state = new InitialAgentState { Observations = pair.Value.Observe() };
+                PopulateInfo(pair.Key, pair.Value, hostInfoProviders, state.Info);
+                initial[pair.Key] = state;
             }
 
+            m_Host.NotifyAfterReset(initial);
             return initial;
         }
 
@@ -272,19 +378,50 @@ namespace AMD.Schola
                 agent.ValidateAction(pair.Value);
             }
 
+            m_Host.NotifyBeforeStep(actions);
+
             foreach (var pair in actions)
             {
                 m_Bound[pair.Key].Act(pair.Value);
             }
 
+            InvokeStepHooks(actions.Keys);
+
+            var hostRewards = CollectHostHooks<IAgentReward>();
+            var hostStatuses = CollectHostHooks<IAgentEpisodeStatus>();
+            var hostInfoProviders = CollectHostHooks<IAgentInfoProvider>();
+
             var states = new Dictionary<string, AgentState>(actions.Count);
             foreach (var id in actions.Keys)
             {
                 var agent = m_Bound[id];
-                var reward = FindHook<IReward>(agent)?.ComputeReward() ?? 0f;
+                var reward = 0f;
+                foreach (var rewardHook in FindHooks<IReward>(agent))
+                {
+                    reward += rewardHook.ComputeReward();
+                }
+
+                foreach (var hostReward in hostRewards)
+                {
+                    reward += hostReward.ComputeReward(id, agent);
+                }
+
                 var terminated = false;
                 var truncated = false;
-                FindHook<IEpisodeStatus>(agent)?.GetStatus(out terminated, out truncated);
+                foreach (var statusHook in FindHooks<IEpisodeStatus>(agent))
+                {
+                    statusHook.GetStatus(out var hookTerminated, out var hookTruncated);
+                    terminated |= hookTerminated;
+                    truncated |= hookTruncated;
+                }
+
+                foreach (var hostStatus in hostStatuses)
+                {
+                    hostStatus.GetStatus(id, agent, out var hookTerminated, out var hookTruncated);
+                    terminated |= hookTerminated;
+                    truncated |= hookTruncated;
+                }
+
                 states[id] = new AgentState
                 {
                     Reward = reward,
@@ -293,13 +430,16 @@ namespace AMD.Schola
                 };
             }
 
-            // Collect observations only after every stepped agent's hooks have run so all
-            // agents observe the same settled post-step scene state.
+            // Collect observations and info only after every stepped agent's hooks have run so
+            // all agents observe the same settled post-step scene state.
             foreach (var id in actions.Keys)
             {
-                states[id].Observations = m_Bound[id].Observe();
+                var agent = m_Bound[id];
+                states[id].Observations = agent.Observe();
+                PopulateInfo(id, agent, hostInfoProviders, states[id].Info);
             }
 
+            m_Host.NotifyAfterStep(states);
             return states;
         }
 
@@ -334,7 +474,103 @@ namespace AMD.Schola
             return false;
         }
 
-        List<KeyValuePair<string, ScholaAgent>> CollectAgentsUnderHost()
+        void InvokeStepHooks(IEnumerable<string> steppedAgentIds)
+        {
+            var invoked = new HashSet<object>();
+            foreach (var hostHook in CollectHostHooks<IEnvironmentStepHook>())
+            {
+                if (invoked.Add(hostHook))
+                {
+                    hostHook.OnAfterActions();
+                }
+            }
+
+            foreach (var id in steppedAgentIds)
+            {
+                var agent = m_Bound[id];
+                foreach (var hook in FindHooks<IEnvironmentStepHook>(agent))
+                {
+                    if (invoked.Add(hook))
+                    {
+                        hook.OnAfterActions();
+                    }
+                }
+            }
+        }
+
+        void PopulateInfo(
+            string agentId,
+            ScholaAgent agent,
+            List<IAgentInfoProvider> hostProviders,
+            IDictionary<string, string> info
+        )
+        {
+            var invoked = new HashSet<object>();
+            foreach (var provider in hostProviders)
+            {
+                if (invoked.Add(provider))
+                {
+                    provider.CollectInfo(agentId, agent, info);
+                }
+            }
+
+            foreach (var provider in FindHooks<IAgentInfoProvider>(agent))
+            {
+                if (invoked.Add(provider))
+                {
+                    provider.CollectInfo(agentId, agent, info);
+                }
+            }
+        }
+
+        List<T> CollectEnvironmentListeners<T>()
+            where T : class
+        {
+            var seen = new HashSet<object>();
+            var results = new List<T>();
+
+            void AddUnique(List<T> candidates)
+            {
+                foreach (var item in candidates)
+                {
+                    if (seen.Add(item))
+                    {
+                        results.Add(item);
+                    }
+                }
+            }
+
+            var hostCandidates = new List<T>();
+            CollectEnabledComponents(m_Host.gameObject, hostCandidates);
+            CollectHooksInChildren(m_Host.transform, hostCandidates);
+            AddUnique(hostCandidates);
+
+            foreach (var agent in m_Bound.Values)
+            {
+                if (agent == null)
+                {
+                    continue;
+                }
+
+                var agentCandidates = new List<T>();
+                CollectEnabledComponents(agent.gameObject, agentCandidates);
+                CollectHooksInChildren(agent.transform, agentCandidates);
+                AddUnique(agentCandidates);
+            }
+
+            return results;
+        }
+
+        List<T> CollectHostHooks<T>()
+            where T : class
+        {
+            var results = new List<T>();
+            CollectEnabledComponents(m_Host.gameObject, results);
+            CollectHooksInChildren(m_Host.transform, results);
+            return results;
+        }
+
+        internal List<KeyValuePair<string, ScholaAgent>> CollectAgentsUnderHost()
         {
             var collected = new List<KeyValuePair<string, ScholaAgent>>();
             if (!m_Host.gameObject.activeInHierarchy)
@@ -459,9 +695,12 @@ namespace AMD.Schola
 
         void WarnAboutMissingHooks(string ownerTypeName)
         {
+            var hasHostReward = CollectHostHooks<IAgentReward>().Count > 0;
+            var hasHostStatus = CollectHostHooks<IAgentEpisodeStatus>().Count > 0;
+
             foreach (var pair in m_Bound)
             {
-                if (FindHook<IReward>(pair.Value) == null)
+                if (!hasHostReward && FindHooks<IReward>(pair.Value).Count == 0)
                 {
                     Debug.LogWarning(
                         $"{ownerTypeName} agent '{pair.Key}' has no {nameof(IReward)}, "
@@ -470,7 +709,7 @@ namespace AMD.Schola
                     );
                 }
 
-                if (FindHook<IEpisodeStatus>(pair.Value) == null)
+                if (!hasHostStatus && FindHooks<IEpisodeStatus>(pair.Value).Count == 0)
                 {
                     Debug.LogWarning(
                         $"{ownerTypeName} agent '{pair.Key}' has no "
@@ -481,17 +720,31 @@ namespace AMD.Schola
             }
         }
 
-        T FindHook<T>(ScholaAgent agent)
+        List<T> FindHooks<T>(ScholaAgent agent)
             where T : class
         {
-            return GetEnabledComponent<T>(agent.gameObject)
-                ?? FindHookInChildren<T>(agent.transform)
-                ?? (
-                    m_Bound.Count == 1
-                        ? GetEnabledComponent<T>(m_Host.gameObject)
-                            ?? FindHookInChildren<T>(m_Host.transform)
-                        : null
-                );
+            var results = new List<T>();
+            CollectEnabledComponents(agent.gameObject, results);
+            CollectHooksInChildren(agent.transform, results);
+            if (results.Count > 0 || m_Bound.Count != 1)
+            {
+                return results;
+            }
+
+            CollectEnabledComponents(m_Host.gameObject, results);
+            CollectHooksInChildren(m_Host.transform, results);
+            return results;
+        }
+
+        static bool IsEnabledHook<T>(T hook)
+            where T : class
+        {
+            if (hook is UnityEngine.Object unityObject && unityObject == null)
+            {
+                return false;
+            }
+
+            return !(hook is Behaviour behaviour) || behaviour.enabled;
         }
 
         static T GetEnabledComponent<T>(GameObject gameObject)
@@ -499,12 +752,7 @@ namespace AMD.Schola
         {
             foreach (var candidate in gameObject.GetComponents<T>())
             {
-                if (candidate is UnityEngine.Object unityObject && unityObject == null)
-                {
-                    continue;
-                }
-
-                if (!(candidate is Behaviour behaviour) || behaviour.enabled)
+                if (IsEnabledHook(candidate))
                 {
                     return candidate;
                 }
@@ -513,12 +761,24 @@ namespace AMD.Schola
             return null;
         }
 
+        static void CollectEnabledComponents<T>(GameObject gameObject, List<T> results)
+            where T : class
+        {
+            foreach (var candidate in gameObject.GetComponents<T>())
+            {
+                if (IsEnabledHook(candidate))
+                {
+                    results.Add(candidate);
+                }
+            }
+        }
+
         /// <summary>
-        /// Depth-first search of active descendants for an enabled hook. A nested
-        /// <see cref="ScholaAgent"/> owns its own reward and status, so its subtree is not
-        /// searched for another agent.
+        /// Depth-first search of active descendants for enabled hooks. A nested
+        /// <see cref="ScholaAgent"/> or <see cref="ScholaEnvironmentComponent"/> owns its own
+        /// hooks, so its subtree is not searched for another agent.
         /// </summary>
-        static T FindHookInChildren<T>(Transform parent)
+        static void CollectHooksInChildren<T>(Transform parent, List<T> results)
             where T : class
         {
             for (var i = 0; i < parent.childCount; i++)
@@ -527,19 +787,15 @@ namespace AMD.Schola
                 if (
                     !child.gameObject.activeInHierarchy
                     || child.GetComponent<ScholaAgent>() != null
+                    || child.GetComponent<ScholaEnvironmentComponent>() != null
                 )
                 {
                     continue;
                 }
 
-                var hook = GetEnabledComponent<T>(child.gameObject) ?? FindHookInChildren<T>(child);
-                if (hook != null)
-                {
-                    return hook;
-                }
+                CollectEnabledComponents(child.gameObject, results);
+                CollectHooksInChildren(child, results);
             }
-
-            return null;
         }
 
         void CaptureStartupHierarchy(Transform root)

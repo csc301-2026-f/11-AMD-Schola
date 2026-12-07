@@ -888,6 +888,64 @@ namespace AMD.Schola.Tests.Training
             Assert.That(GrpcTrainingServer.ResolvePort(8000), Is.EqualTo(8000));
         }
 
+        [Test]
+        public void MaxRequestsPerFrame_ClampsBelowOneToOne()
+        {
+            var go = new GameObject("GrpcMaxRequests");
+            try
+            {
+                var server = go.AddComponent<GrpcTrainingServer>();
+                server.MaxRequestsPerFrame = 0;
+                Assert.That(server.MaxRequestsPerFrame, Is.EqualTo(1));
+                server.MaxRequestsPerFrame = 8;
+                Assert.That(server.MaxRequestsPerFrame, Is.EqualTo(8));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
+        public void PumpRequests_WithLimit_ProcessesMultipleQueuedRpcs()
+        {
+            AssumeNativeGrpcLoads();
+            var go = new GameObject("GrpcBatchPump");
+            var server = go.AddComponent<GrpcTrainingServer>();
+            Channel channel = null;
+            try
+            {
+                server.StartServer(new RecordingEnvironment(1, 1), 0);
+                channel = new Channel("127.0.0.1", server.BoundPort, ChannelCredentials.Insecure);
+                var client = new global::Schola.GymService.GymServiceClient(channel);
+                using var call1 = client.StartGymConnectorAsync(
+                    new global::Schola.GymConnectorStartRequest(),
+                    deadline: DateTime.UtcNow.AddSeconds(10)
+                );
+                using var call2 = client.StartGymConnectorAsync(
+                    new global::Schola.GymConnectorStartRequest(),
+                    deadline: DateTime.UtcNow.AddSeconds(10)
+                );
+                Assert.That(
+                    SpinWait.SpinUntil(() => QueuedRequests(server) == 2, 5000),
+                    Is.True,
+                    "Both RPCs did not reach Unity's request queue."
+                );
+
+                var processed = server.PumpRequests(2);
+
+                Assert.That(processed, Is.EqualTo(2));
+                Assert.That(call1.ResponseAsync.Wait(5000), Is.True);
+                Assert.That(call2.ResponseAsync.Wait(5000), Is.True);
+            }
+            finally
+            {
+                server.StopServer();
+                channel?.ShutdownAsync().Wait(1000);
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
         static string DefinitionIds(GrpcTrainingServer server)
         {
             AssumeNativeGrpcLoads();

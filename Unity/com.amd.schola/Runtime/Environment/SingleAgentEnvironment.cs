@@ -1,21 +1,33 @@
 // Copyright (c) 2026 Advanced Micro Devices, Inc. All Rights Reserved.
 
+using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace AMD.Schola
 {
     /// <summary>
-    /// User-facing single-agent environment. Assign exactly one <see cref="ScholaAgent"/>;
-    /// training hosts resolve this view through <see cref="AsTrainingEnvironment"/>, which
-    /// always wires the agent as <see cref="SingleAgentAdapter.DefaultAgentId"/>.
+    /// User-facing single-agent environment. Assign one <see cref="ScholaAgent"/> (or place a
+    /// single active agent under this GameObject); training hosts resolve this view through
+    /// <see cref="AsTrainingEnvironment"/>, which always wires the agent as
+    /// <see cref="SingleAgentAdapter.DefaultAgentId"/>.
     /// </summary>
     [DisallowMultipleComponent]
     [AddComponentMenu("Schola/Single Agent Environment")]
-    public sealed class SingleAgentEnvironment : ScholaEnvironmentComponent
+    public class SingleAgentEnvironment : ScholaEnvironmentComponent
     {
-        [SerializeField, Tooltip("The one agent this environment trains.")]
+        [
+            SerializeField,
+            Tooltip(
+                "The one agent this environment trains. Leave empty to use a single child ScholaAgent."
+            )
+        ]
         ScholaAgent m_Agent;
 
+        readonly Dictionary<string, Point> m_SingleAction = new Dictionary<string, Point>(
+            1,
+            StringComparer.Ordinal
+        );
         SingleAgentAdapter m_Adapter;
 
         internal int ConfigVersion { get; private set; }
@@ -31,22 +43,59 @@ namespace AMD.Schola
             m_Adapter?.Invalidate();
         }
 
+        /// <summary>
+        /// Initializes the lone agent's sensors and actuators, snapshots poses, and returns its
+        /// observation and action spaces.
+        /// </summary>
+        public InteractionDefinition Initialize() =>
+            AsTrainingEnvironment().Initialize()[SingleAgentAdapter.DefaultAgentId];
+
+        /// <summary>Seeds the environment for subsequent resets.</summary>
+        public void Seed(int seed) => AsTrainingEnvironment().Seed(seed);
+
+        /// <summary>Supplies environment reset options.</summary>
+        public void SetOptions(IReadOnlyDictionary<string, string> options) =>
+            AsTrainingEnvironment().SetOptions(options);
+
+        /// <summary>
+        /// Restores snapshot poses, resets hooks, and returns the initial state for the lone agent.
+        /// Named separately from Unity's <c>MonoBehaviour.Reset</c> message.
+        /// </summary>
+        public InitialAgentState ResetEnvironment() =>
+            AsTrainingEnvironment().Reset()[SingleAgentAdapter.DefaultAgentId];
+
+        /// <summary>Applies <paramref name="action"/> to the lone agent and returns its next state.</summary>
+        public AgentState Step(Point action)
+        {
+            m_SingleAction[SingleAgentAdapter.DefaultAgentId] = action;
+            try
+            {
+                return AsTrainingEnvironment().Step(m_SingleAction)[
+                    SingleAgentAdapter.DefaultAgentId
+                ];
+            }
+            finally
+            {
+                m_SingleAction.Clear();
+            }
+        }
+
         /// <inheritdoc />
         public override IScholaEnvironment AsTrainingEnvironment()
         {
             return m_Adapter ??= new SingleAgentAdapter(this);
         }
 
-        void Awake()
+        protected virtual void Awake()
         {
-            if (Application.isPlaying && m_Agent != null)
+            if (Application.isPlaying)
             {
                 m_Adapter ??= new SingleAgentAdapter(this);
                 m_Adapter.CaptureStartupPoses();
             }
         }
 
-        void OnValidate()
+        protected virtual void OnValidate()
         {
             if (!Application.isPlaying)
             {

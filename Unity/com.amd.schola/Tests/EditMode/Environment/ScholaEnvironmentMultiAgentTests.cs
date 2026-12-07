@@ -549,6 +549,146 @@ namespace AMD.Schola.Tests.Environment
             }
         }
 
+        public sealed class EnvironmentTaskHooks
+            : MonoBehaviour,
+                IAgentReward,
+                IAgentEpisodeStatus,
+                IEnvironmentStepHook,
+                ISeedable,
+                IEnvironmentOptions,
+                IAgentInfoProvider
+        {
+            public int Resets;
+            public int StepHooks;
+            public int? SeedReceived;
+            public IReadOnlyDictionary<string, string> OptionsReceived;
+
+            public void OnSeed(int seed) => SeedReceived = seed;
+
+            public void OnSetOptions(IReadOnlyDictionary<string, string> options) =>
+                OptionsReceived = options;
+
+            public void OnEpisodeReset() => Resets++;
+
+            public void OnAfterActions() => StepHooks++;
+
+            public float ComputeReward(string agentId, ScholaAgent agent) =>
+                agentId == AgentAId ? 1.25f : -0.5f;
+
+            public void GetStatus(
+                string agentId,
+                ScholaAgent agent,
+                out bool terminated,
+                out bool truncated
+            )
+            {
+                terminated = agentId == AgentAId;
+                truncated = agentId == AgentBId;
+            }
+
+            public void CollectInfo(
+                string agentId,
+                ScholaAgent agent,
+                IDictionary<string, string> info
+            )
+            {
+                info["owner"] = agentId;
+            }
+        }
+
+        public sealed class ResettableSensor : MonoBehaviour, ISensor, IEpisodeResettable
+        {
+            public int Resets;
+            public string ObservationKey => ScholaEnvironmentTestFixture.PositionKey;
+
+            public void InitSensor() { }
+
+            public void OnEpisodeReset() => Resets++;
+
+            public Space GetObservationSpace() =>
+                new BoxSpace { Dimensions = { new BoxSpaceDimension() } };
+
+            public Point CollectObservations() => new BoxPoint { Values = { Resets } };
+        }
+
+        public sealed class ResettableActuator : MonoBehaviour, IActuator, IEpisodeResettable
+        {
+            public int Resets;
+            public string ActionKey => ScholaEnvironmentTestFixture.TranslateKey;
+
+            public void InitActuator() { }
+
+            public void OnEpisodeReset() => Resets++;
+
+            public Space GetActionSpace() =>
+                new BoxSpace { Dimensions = { new BoxSpaceDimension() } };
+
+            public void ValidateAction(Point action) { }
+
+            public void TakeAction(Point action) { }
+        }
+
+        [Test]
+        public void Agents_ReturnsRegisteredSlotsInOrder()
+        {
+            var slots = m_Environment.Agents;
+
+            Assert.That(slots, Has.Count.EqualTo(2));
+            Assert.That(slots[0].Key, Is.EqualTo(AgentAId));
+            Assert.That(slots[0].Value, Is.SameAs(m_AgentA));
+            Assert.That(slots[1].Key, Is.EqualTo(AgentBId));
+            Assert.That(slots[1].Value, Is.SameAs(m_AgentB));
+        }
+
+        [Test]
+        public void EnvironmentLevelHooks_HandleRewardsStatusStepSeedOptionsAndInfo()
+        {
+            UnityEngine.Object.DestroyImmediate(m_RewardA);
+            UnityEngine.Object.DestroyImmediate(m_RewardB);
+            UnityEngine.Object.DestroyImmediate(m_StatusA);
+            UnityEngine.Object.DestroyImmediate(m_StatusB);
+            var hooks = m_Root.AddComponent<EnvironmentTaskHooks>();
+
+            m_Environment.Initialize();
+            m_Environment.Seed(99);
+            m_Environment.SetOptions(new Dictionary<string, string> { ["stage"] = "2" });
+
+            var initial = m_Environment.ResetEnvironment();
+            Assert.That(hooks.SeedReceived, Is.EqualTo(99));
+            Assert.That(hooks.OptionsReceived["stage"], Is.EqualTo("2"));
+            Assert.That(hooks.Resets, Is.EqualTo(1));
+            Assert.That(initial[AgentAId].Info["owner"], Is.EqualTo(AgentAId));
+            Assert.That(initial[AgentBId].Info["owner"], Is.EqualTo(AgentBId));
+
+            var states = m_Environment.Step(MoveBoth());
+            Assert.That(hooks.StepHooks, Is.EqualTo(1));
+            Assert.That(states[AgentAId].Reward, Is.EqualTo(1.25f));
+            Assert.That(states[AgentAId].Terminated, Is.True);
+            Assert.That(states[AgentAId].Truncated, Is.False);
+            Assert.That(states[AgentAId].Info["owner"], Is.EqualTo(AgentAId));
+            Assert.That(states[AgentBId].Reward, Is.EqualTo(-0.5f));
+            Assert.That(states[AgentBId].Terminated, Is.False);
+            Assert.That(states[AgentBId].Truncated, Is.True);
+            Assert.That(states[AgentBId].Info["owner"], Is.EqualTo(AgentBId));
+        }
+
+        [Test]
+        public void Reset_NotifiesResettableSensorAndActuator()
+        {
+            var sensor = m_AgentA.gameObject.AddComponent<ResettableSensor>();
+            var actuator = m_AgentA.gameObject.AddComponent<ResettableActuator>();
+            m_AgentA.SetSensors(new ISensor[] { sensor });
+            m_AgentA.SetActuators(new IActuator[] { actuator });
+            m_Environment.Initialize();
+
+            var initial = m_Environment.ResetEnvironment();
+
+            Assert.That(sensor.Resets, Is.EqualTo(1));
+            Assert.That(actuator.Resets, Is.EqualTo(1));
+            var obs = (DictPoint)initial[AgentAId].Observations;
+            Assert.That(((BoxPoint)obs.Points[sensor.ObservationKey]).Values[0], Is.EqualTo(1f));
+        }
+
         /// <summary>Test-only <see cref="IReward"/> that counts how often it is asked.</summary>
         public sealed class CountingReward : MonoBehaviour, IReward
         {

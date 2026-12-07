@@ -31,7 +31,7 @@ namespace AMD.Schola.Training.Editor
             EditorGUILayout.HelpBox(
                 "Editor-hosted GymService (default port 8000). Override with -ScholaPort=. "
                     + "Train with: schola unity train --port <port>. "
-                    + "Apple Silicon Editors need Rosetta or an osx-arm64 grpc_csharp_ext binary.",
+                    + "The bundled universal macOS plugin supports Intel and native Apple Silicon Editors.",
                 MessageType.Info
             );
 

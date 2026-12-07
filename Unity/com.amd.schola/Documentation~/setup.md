@@ -6,7 +6,7 @@ Import **Training Demo** to use the training and ONNX inference scenes. Both sce
 
 - Unity **6000.3.24f1** (Unity 6.3); a new **3D Built-In Render Pipeline** project is the baseline. URP/HDRP users must supply compatible materials.
 - Git for cloning/Git installation. Python **3.10–3.12** for training/export only.
-- Package Manager resolves `com.unity.ai.inference` **2.6.1** and the declared test framework dependency. No Unreal installation or native Unity gRPC library is needed.
+- Package Manager resolves `com.unity.ai.inference` **2.6.1** and the declared test framework dependency. No Unreal installation is needed. Editor training uses the bundled native gRPC plugin for Windows x64, Linux x64, and macOS x64/ARM64; ONNX inference does not require that training plugin.
 - CPU inference is the default; no GPU is required. See [validation.md](validation.md) for tested results and remaining limits.
 
 ## Install and import
@@ -38,6 +38,21 @@ python -m pip install -e "./Resources/python[sb3]"
 ```
 
 Use your installed Python 3.10–3.12 executable if the Windows `py` launcher is unavailable. If activation is restricted, invoke `.venv/Scripts/python.exe` and `.venv/Scripts/schola.exe` directly.
+
+On macOS/Linux, create the environment using your installed Python 3.10–3.12:
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -e "./Resources/python[sb3]"
+.venv/bin/schola unity train --port 8000 --seed 0 --timesteps 10000 --checkpoint ckpt/unity_ppo --export-onnx
+```
+
+Run the final command after entering Play Mode. For automatic **Run Script On Play**,
+set **Custom Python Path** to the absolute `.venv/bin/python` path. **System PATH
+Python Env** uses `python3` on macOS/Linux and `python` on Windows; an Editor
+opened from a desktop launcher may have a different PATH from your terminal.
+The bundled universal macOS plugin supports native Apple Silicon Unity. Restart
+the Editor after updating native plugins.
 
 Open `Training Demo/Scenes/ScholaTrainingDemo.unity`. Enable **Run In Background** in Player settings, wait for compilation to finish, then enter Play Mode. The scene waits for Python actions. Run:
 

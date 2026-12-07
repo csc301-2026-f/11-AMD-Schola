@@ -55,9 +55,13 @@ normal completion. A checkpoint is an SB3 model, not a Unity inference asset;
 model export and loading belong to US5.
 
 The gRPC runtime (Grpc.Core 2.46.6) ships Editor plugins for Windows x64, Linux
-x64 and macOS x64. On Apple Silicon, run the Editor under Rosetta, or use
-a Linux or Windows host, until an osx-arm64 `grpc_csharp_ext` binary is
-available. Player builds do not include a training server yet.
+x64 and macOS x64/ARM64. The universal macOS plugin supports native Apple Silicon
+Unity. Restart the Editor after replacing native plugins. A missing or incompatible
+library produces repair instructions; Intel Unity under Rosetta remains a fallback
+for older x64-only packages. Player builds do not include a training server yet.
+
+On macOS/Linux, use `python3 -m pip install -e "./Resources/python[sb3]"` in your
+chosen environment. See [setup.md](setup.md) for virtual environment commands.
 
 ## Run training on Play
 
@@ -73,13 +77,28 @@ Training Server** can launch the trainer itself, so no terminal is needed.
    Set **Onnx Path** to, for example, `Assets/Models/cube.onnx` to save the model
    inside the project. Relative paths start from the Unity project folder.
 4. Enter Play Mode. The Console shows the launch command and the training output,
-   prefixed with `[Schola script]`. Stopping Play Mode kills the script.
+   prefixed with `[Schola script]`. Stopping Play Mode terminates the owned script
+   and its connected descendants, including nested Conda/wrapper processes.
 
 Choose **Custom Training Script** to run your own Python file, or set **Script Type**
 to **Other** to launch any executable. Their **Args** are passed as `--Name Value`
 and **Flags** as `--Flag`. Every script also receives `--port` (the bound
 `GymService` port) and `--timeout`. Pass `-ScholaDisableScript` on the command
 line to skip the launch without changing the setting.
+
+**System PATH Python Env** selects `python` on Windows and `python3` on macOS/Linux.
+Conda keeps its environment-local `python`; **Custom Python Path** uses the exact
+interpreter you select (for example `/absolute/path/.venv/bin/python` on Unix).
+The Editor's PATH may differ from a terminal's PATH. If automatic launch fails,
+the Console/server status explains the problem and the healthy server stays
+available for a manually launched trainer.
+
+Unix cleanup snapshots the connected process tree before stopping parents,
+terminates descendants first, and uses bounded waits followed by forced termination
+if needed. An incomplete stop remains tracked and blocks launching a replacement
+trainer until cleanup succeeds. It does not supervise deliberately detached daemons
+or recover children after force-killing Unity. Stopping training is not a checkpoint
+save guarantee; let normal completion save/export before stopping Play Mode.
 
 ## Connect an existing scene
 

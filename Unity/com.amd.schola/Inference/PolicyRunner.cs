@@ -182,6 +182,24 @@ namespace AMD.Schola
 
             try
             {
+                var physicsActuators = m_Agents
+                    .Where(a => a != null)
+                    .SelectMany(a => a.Actuators)
+                    .OfType<IPhysicsActuator>()
+                    .Distinct()
+                    .ToArray();
+                if (!m_PhysicsStepping && physicsActuators.Any(a => a.Body != null))
+                    throw new InvalidOperationException(
+                        "Enable Physics Stepping on Policy Runner for Rigidbody actuators."
+                    );
+                // Acquire before initialization, which clears held actuator commands.
+                // A rejected runner must never change an existing owner's commands.
+                if (m_PhysicsStepping)
+                    m_PhysicsLease = PhysicsStepCoordinator.AcquireInference(
+                        physicsActuators.Select(a => a.Body),
+                        this
+                    );
+                m_PhysicsActuators = physicsActuators;
                 foreach (var agent in m_Agents.Where(a => a != null))
                 {
                     foreach (var sensor in agent.Sensors)
@@ -189,24 +207,6 @@ namespace AMD.Schola
                     foreach (var actuator in agent.Actuators)
                         actuator?.InitActuator();
                 }
-                m_PhysicsActuators = m_Agents
-                    .Where(a => a != null)
-                    .SelectMany(a => a.Actuators)
-                    .OfType<IPhysicsActuator>()
-                    .Distinct()
-                    .ToArray();
-                if (
-                    !m_PhysicsStepping
-                    && m_PhysicsActuators.Any(a => a.Body != null && !(a is TeleportActuator))
-                )
-                    throw new InvalidOperationException(
-                        "Enable Physics Stepping on Policy Runner for Rigidbody actuators."
-                    );
-                if (m_PhysicsStepping)
-                    m_PhysicsLease = PhysicsStepCoordinator.AcquireInference(
-                        m_PhysicsActuators.Select(a => a.Body),
-                        this
-                    );
                 m_RunningPhysics = m_PhysicsStepping;
             }
             catch (Exception error)

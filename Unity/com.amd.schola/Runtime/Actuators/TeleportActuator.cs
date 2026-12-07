@@ -45,7 +45,7 @@ namespace AMD.Schola
         }
         public Rigidbody Body
         {
-            get => m_Body;
+            get => m_Body != null ? m_Body : GetComponentInParent<Rigidbody>();
             set => m_Body = value;
         }
         public ActuatorAxes Axes

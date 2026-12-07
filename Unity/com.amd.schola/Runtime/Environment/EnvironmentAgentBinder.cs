@@ -91,9 +91,7 @@ namespace AMD.Schola
         readonly HashSet<string> m_Active = new HashSet<string>();
         public bool RequiresPhysicsStepping =>
             m_Bound.Values.Any(agent =>
-                agent
-                    .Actuators.OfType<IPhysicsActuator>()
-                    .Any(actuator => actuator.Body != null && !(actuator is TeleportActuator))
+                agent.Actuators.OfType<IPhysicsActuator>().Any(actuator => actuator.Body != null)
             );
         public PhysicsScene PhysicsScene => m_Host.gameObject.scene.GetPhysicsScene();
         public IReadOnlyCollection<Rigidbody> PhysicsBodies => m_Bodies.Keys;

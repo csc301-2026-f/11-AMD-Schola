@@ -37,7 +37,10 @@ namespace AMD.Schola
         }
         public Rigidbody Body
         {
-            get => m_AimTarget == null ? m_Body : null;
+            get =>
+                m_AimTarget != null
+                    ? null
+                    : (m_Body != null ? m_Body : GetComponentInParent<Rigidbody>());
             set => m_Body = value;
         }
         public Transform AimTarget

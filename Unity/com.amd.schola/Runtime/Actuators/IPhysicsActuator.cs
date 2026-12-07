@@ -9,6 +9,7 @@ namespace AMD.Schola
     /// <summary>Held commands applied before every physics tick, including action repeats.</summary>
     public interface IPhysicsActuator
     {
+        /// <summary>Owned Rigidbody, available before InitActuator so ownership can be checked first.</summary>
         Rigidbody Body { get; }
         void ApplyPhysics(float deltaTime);
         void ClearPhysicsAction();

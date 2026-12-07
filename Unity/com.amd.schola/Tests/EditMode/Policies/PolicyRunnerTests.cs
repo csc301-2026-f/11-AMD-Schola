@@ -189,6 +189,52 @@ namespace AMD.Schola.Tests.Policies
             }
         }
 
+        [Test]
+        public void ConflictingRunner_DoesNotClearTheOwnersHeldMovement()
+        {
+            var body = m_AgentObject.AddComponent<Rigidbody>();
+            body.useGravity = false;
+            var movement = m_AgentObject.AddComponent<MovementActuator>();
+            movement.ActionKey = "translate";
+            movement.Axes = ActuatorAxes.X | ActuatorAxes.Y | ActuatorAxes.Z;
+            m_Agent.SetActuators(new IActuator[] { movement });
+            m_AgentObject.transform.position = new Vector3(2, 0, 0);
+            m_Runner.Model = LoadModel(ReachTargetPath);
+            m_Runner.PhysicsStepping = true;
+            Assert.That(m_Runner.StartRunning(), Is.True);
+            var otherObject = new GameObject("conflicting runner");
+            var other = otherObject.AddComponent<PolicyRunner>();
+            var previous = Physics.simulationMode;
+            try
+            {
+                Physics.simulationMode = SimulationMode.Script;
+                RunFixedUpdate();
+                Physics.Simulate(Time.fixedDeltaTime);
+                body.linearVelocity = Vector3.zero;
+                Physics.simulationMode = previous;
+                other.SetAgents(new[] { m_Agent });
+                other.Model = m_Runner.Model;
+                other.PhysicsStepping = true;
+                LogAssert.Expect(LogType.Error, new Regex("conflicts with another physics owner"));
+                Assert.That(other.StartRunning(), Is.False);
+                Physics.simulationMode = SimulationMode.Script;
+                movement.ApplyPhysics(Time.fixedDeltaTime);
+                Physics.Simulate(Time.fixedDeltaTime);
+                Assert.That(
+                    body.linearVelocity.x,
+                    Is.LessThan(0),
+                    "Rejected initialization must preserve the owner's command."
+                );
+            }
+            finally
+            {
+                other.StopRunning();
+                Object.DestroyImmediate(otherObject);
+                m_Runner.StopRunning();
+                Physics.simulationMode = previous;
+            }
+        }
+
         void RunFixedUpdate()
         {
             typeof(PolicyRunner)

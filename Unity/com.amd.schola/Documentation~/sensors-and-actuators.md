@@ -33,7 +33,7 @@ The training batch acquires exclusive ownership of Unity's 3D physics clock at s
 
 Completed, omitted, and NEXT_STEP reset-only agents' registered bodies are frozen while other agents advance. Reset restores initial body and external aim poses, linear/angular velocity, kinematic/sleep state, and clears held commands. Each Rigidbody must belong to one environment; agent children and external actuator Rigidbody targets are registered automatically. Background bodies remain part of their scene simulation; include episode-owned moving bodies beneath their agent. An invalid decision requires reset but retains the manual-clock lease, so automatic physics cannot resume while the trainer recovers.
 
-Custom environments can implement optional `IPhasedScholaEnvironment` for these batch phases. Existing `IScholaEnvironment.Step` implementations still work with Dedicated Physics disabled. Force actuators require the phased/dedicated path.
+Custom environments can implement optional `IPhasedScholaEnvironment` for these batch phases. Existing `IScholaEnvironment.Step` implementations still work with Dedicated Physics disabled. Rigidbody actuators require the phased/dedicated path. Custom physics actuators must expose their owned Body before initialization.
 
 For exported-model gameplay, enable **Physics Stepping** on **Policy Runner**. Decisions occur in FixedUpdate; **Frames Per Step** then counts fixed ticks. Movement and body torque remain held between decisions. Teleport and aim deltas execute once per decision. Stopping/disabling the runner clears its commands and releases ownership. A body cannot be driven by two runners or by training and inference simultaneously.
 
@@ -58,7 +58,7 @@ For the existing live integration host, set `SCHOLA_TEST_UNITY_PARITY=1` before 
 
 ### Implementation verification (2026-12-07)
 
-Unity 6000.3.24f1 on Apple Silicon: 247 headless tests passed, with 26 existing native-gRPC tests skipped on ARM64 and the two rendering tests run separately. Both graphics tests passed on Metal, including Built-in and URP fresh-frame capture, CHW orientation, and state/resource cleanup. The fixed-tick runner test checks held movement across decision intervals and clearing commands on stop.
+Unity 6000.3.24f1 on Apple Silicon: 248 headless tests passed, with 26 existing native-gRPC tests skipped on ARM64 and the two rendering tests run separately. Both graphics tests passed on Metal, including Built-in and URP fresh-frame capture, CHW orientation, and state/resource cleanup. The fixed-tick runner test checks held movement across decision intervals and clearing commands on stop.
 
 The Python Unity suite passed 17 tests (16 optional live cases skipped without a configured host). Independent live-host runs then trained SB3 PPO for 128 steps and RLlib PPO for a 32-step batch using actual position/raycast/camera observations and Rigidbody movement/rotation/teleport. Both saved and restored checkpoints and exported ONNX. RLlib used native discrete teleport through the production ScholaEnvRunner. Both exports loaded into Unity Sentis: movement, rotation, and teleport matched Python/ONNX Runtime outputs to absolute tolerance 0.0001, and both drove real components through eight fixed ticks with decisions every three ticks. These are integration smoke runs, not trained navigation benchmarks.
 

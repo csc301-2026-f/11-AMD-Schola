@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Advanced Micro Devices, Inc. All Rights Reserved.
 
 using System;
+using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
@@ -34,6 +36,8 @@ namespace AMD.Schola.Tests.Training
             if (m_Script != null)
             {
                 RestoreSignal(m_Script);
+                Field("m_GetProcessById")
+                    .SetValue(m_Script, (Func<int, Process>)Process.GetProcessById);
                 m_Script.KillScript();
             }
             Directory.Delete(m_Directory, true);
@@ -226,6 +230,111 @@ namespace AMD.Schola.Tests.Training
             m_Script.KillScript();
             Assert.That(m_Script.HasPendingCleanup, Is.False);
             Assert.That(timer.ElapsedMilliseconds, Is.LessThan(5000));
+        }
+
+        [TestCase(typeof(ArgumentException))]
+        [TestCase(typeof(InvalidOperationException))]
+        [TestCase(typeof(Win32Exception))]
+        public void UnqueryableWrapperStillCollectsItsLiveSnapshotDescendants(Type errorType)
+        {
+            UnixOnly();
+            m_Script = new LaunchableScript("/bin/sh", "-c \"exec sleep 120\"");
+            Assert.That(m_Script.LaunchScript(), Is.True);
+            var child = Owned(m_Script).Id;
+            const int exitedWrapper = int.MaxValue;
+            Field("m_GetProcessById")
+                .SetValue(
+                    m_Script,
+                    (Func<int, Process>)(
+                        pid =>
+                        {
+                            if (pid == exitedWrapper)
+                                throw (Exception)Activator.CreateInstance(errorType);
+                            return Process.GetProcessById(pid);
+                        }
+                    )
+                );
+            var children = new Dictionary<int, List<int>>
+            {
+                [exitedWrapper] = new List<int> { child },
+            };
+            var order = new List<int>();
+            typeof(LaunchableScript)
+                .GetMethod("CollectDescendants", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(
+                    m_Script,
+                    new object[] { exitedWrapper, children, new HashSet<int>(), order }
+                );
+            var identities = (Dictionary<int, DateTime>)Field("m_UnixProcesses").GetValue(m_Script);
+            Assert.That(
+                order,
+                Is.EqualTo(new[] { child }),
+                "An exited wrapper must not hide its live descendants or enter the signal order."
+            );
+            Assert.That(identities.ContainsKey(child), Is.True);
+            Assert.That(identities.ContainsKey(exitedWrapper), Is.False);
+            m_Script.KillScript();
+            Assert.That(Alive(child), Is.False);
+            Assert.That(m_Script.HasPendingCleanup, Is.False);
+        }
+
+        [TestCase(typeof(ArgumentException))]
+        [TestCase(typeof(InvalidOperationException))]
+        [TestCase(typeof(Win32Exception))]
+        public void ProcessQueryFailureDoesNotAbortCleanupOrKillEscalation(Type errorType)
+        {
+            UnixOnly();
+            var ready = Path.Combine(m_Directory, "query-race-ready");
+            m_Script = new LaunchableScript(
+                "/bin/sh",
+                "-c "
+                    + ScriptArgBuilder.Quote(
+                        "trap '' TERM; echo ready > "
+                            + ScriptArgBuilder.Quote(ready)
+                            + "; while :; do :; done"
+                    )
+            );
+            Assert.That(m_Script.LaunchScript(), Is.True);
+            WaitUntil(() => File.Exists(ready), "Signal handler must be ready.");
+            var ownedPid = Owned(m_Script).Id;
+            const int exitedPid = int.MaxValue;
+            var identities = (Dictionary<int, DateTime>)Field("m_UnixProcesses").GetValue(m_Script);
+            identities.Add(exitedPid, DateTime.UtcNow);
+            Field("m_GetProcessById")
+                .SetValue(
+                    m_Script,
+                    (Func<int, Process>)(
+                        pid =>
+                        {
+                            if (pid == exitedPid)
+                                throw (Exception)Activator.CreateInstance(errorType);
+                            return Process.GetProcessById(pid);
+                        }
+                    )
+                );
+            var signal = (Action<int, int>)Field("m_SendSignal").GetValue(m_Script);
+            var signals = new List<int>();
+            Field("m_SendSignal")
+                .SetValue(
+                    m_Script,
+                    (Action<int, int>)(
+                        (pid, value) =>
+                        {
+                            Assert.That(
+                                pid,
+                                Is.EqualTo(ownedPid),
+                                "Never signal the unqueryable process."
+                            );
+                            signals.Add(value);
+                            signal(pid, value);
+                        }
+                    )
+                );
+            m_Script.KillScript();
+            Assert.That(signals, Is.EqualTo(new[] { 15, 9 }));
+            Assert.That(Alive(ownedPid), Is.False);
+            Assert.That(m_Script.HasPendingCleanup, Is.False);
+            Assert.That(Owned(m_Script), Is.Null);
         }
 
         [Test]

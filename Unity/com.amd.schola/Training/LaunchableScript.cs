@@ -21,6 +21,7 @@ namespace AMD.Schola.Training
         readonly Dictionary<int, DateTime> m_UnixProcesses = new Dictionary<int, DateTime>();
         Action<Process> m_StartOutput = StartOutput;
         Action<int, int> m_SendSignal = SendSignal;
+        Func<int, Process> m_GetProcessById = Process.GetProcessById;
 
         public LaunchableScript(string scriptUrl, string args)
         {
@@ -252,20 +253,30 @@ namespace AMD.Schola.Training
         {
             if (!visited.Add(pid))
                 return;
+            var alive = false;
             try
             {
-                using (var process = Process.GetProcessById(pid))
-                    if (!process.HasExited && !m_UnixProcesses.ContainsKey(pid))
-                        m_UnixProcesses[pid] = process.StartTime.ToUniversalTime();
+                using (var process = m_GetProcessById(pid))
+                    if (!process.HasExited)
+                    {
+                        if (!m_UnixProcesses.ContainsKey(pid))
+                            m_UnixProcesses[pid] = process.StartTime.ToUniversalTime();
+                        alive = true;
+                    }
             }
-            catch (ArgumentException)
+            catch (Exception error)
+                when (error is ArgumentException
+                    || error is InvalidOperationException
+                    || error is Win32Exception
+                )
             {
-                return;
-            } // Already exited during the snapshot.
+                // The wrapper exited or cannot be queried; still visit its snapshot children.
+            }
             if (children.TryGetValue(pid, out var descendants))
                 foreach (var child in descendants)
                     CollectDescendants(child, children, visited, order);
-            order.Add(pid);
+            if (alive)
+                order.Add(pid);
         }
 
         bool IsOwnedProcessAlive(int pid)
@@ -274,10 +285,14 @@ namespace AMD.Schola.Training
                 return false;
             try
             {
-                using (var process = Process.GetProcessById(pid))
+                using (var process = m_GetProcessById(pid))
                     return !process.HasExited && process.StartTime.ToUniversalTime() == started;
             }
-            catch (ArgumentException)
+            catch (Exception error)
+                when (error is ArgumentException
+                    || error is InvalidOperationException
+                    || error is Win32Exception
+                )
             {
                 return false;
             }

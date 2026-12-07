@@ -5,6 +5,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Grpc.Core;
@@ -204,7 +205,14 @@ namespace AMD.Schola.Training
             if (m_RunScriptOnPlay && !IsScriptDisabledOnCommandLine() && !IsScriptRunning)
             {
                 m_Script = m_ScriptSettings.GetLaunchableScript(BoundPort, m_RequestTimeoutSeconds);
-                m_Script.LaunchScript();
+                if (!m_Script.LaunchScript())
+                {
+                    LastConnectionError =
+                        "The training server is listening, but the trainer could not start. "
+                        + m_Script.LastError
+                        + " Check the Python executable and Schola environment, or connect a trainer manually.";
+                    Debug.LogError(LastConnectionError, this);
+                }
             }
         }
 
@@ -239,6 +247,14 @@ namespace AMD.Schola.Training
                 return;
             if (m_ShutdownTask != null && !m_ShutdownTask.IsCompleted)
                 throw new InvalidOperationException("The previous gRPC server is still stopping.");
+            if (m_Script != null && m_Script.HasPendingCleanup)
+            {
+                m_Script.KillScript();
+                if (m_Script.HasPendingCleanup)
+                    throw new InvalidOperationException(
+                        "The previous training script is still stopping. " + m_Script.LastError
+                    );
+            }
             ValidateEndpoint(port, requestTimeoutSeconds);
             var snapshot = ValidateEnvironments(environments);
             m_RegisteredEnvironments = Array.AsReadOnly(snapshot);
@@ -315,13 +331,38 @@ namespace AMD.Schola.Training
                 m_Session = null;
                 m_RegisteredEnvironments = Array.Empty<IScholaEnvironment>();
                 LastConnectionError =
-                    $"{nameof(GrpcTrainingServer)}: Could not start on 127.0.0.1:{port}: {error.GetBaseException().Message}";
+                    $"{nameof(GrpcTrainingServer)}: Could not start on 127.0.0.1:{port}: {StartupErrorMessage(error)}";
                 if (cleanupError != null)
                     LastConnectionError += " Cleanup: " + cleanupError;
                 Debug.LogError(LastConnectionError, this);
                 // Preserve StartServer's existing exception contract for callers.
                 throw;
             }
+        }
+
+        static string StartupErrorMessage(Exception error)
+        {
+            for (var cause = error; cause != null; cause = cause.InnerException)
+            {
+                if (
+                    !(cause is DllNotFoundException)
+                    && !(cause is BadImageFormatException)
+                    && !(cause is EntryPointNotFoundException)
+                )
+                    continue;
+                var message =
+                    "The native gRPC plugin is missing or incompatible with this Editor. "
+                    + "Reimport/reinstall the Schola package and restart Unity. ";
+                if (
+                    RuntimeInformation.IsOSPlatform(OSPlatform.OSX)
+                    && RuntimeInformation.ProcessArchitecture == Architecture.Arm64
+                )
+                    message +=
+                        "Native Apple Silicon requires Schola's universal macOS plugin; "
+                        + "an older x64-only package requires the Intel Unity Editor under Rosetta. ";
+                return message + "Native loader: " + cause.Message;
+            }
+            return error.GetBaseException().Message;
         }
 
         void Update() => PumpRequests();
@@ -416,7 +457,11 @@ namespace AMD.Schola.Training
                 }
             }
             m_Script?.KillScript();
-            m_Script = null;
+            if (m_Script != null && m_Script.HasPendingCleanup)
+                LastConnectionError =
+                    "Training script cleanup is incomplete. " + m_Script.LastError;
+            else
+                m_Script = null;
             try
             {
                 if (m_GrpcServer != null)

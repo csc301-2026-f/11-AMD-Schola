@@ -21,6 +21,20 @@ namespace AMD.Schola.Training.Editor
             {
                 EditorGUILayout.PropertyField(serializedObject.FindProperty("m_Environments"));
                 EditorGUILayout.PropertyField(serializedObject.FindProperty("m_Environment"));
+                EditorGUILayout.PropertyField(serializedObject.FindProperty("m_DedicatedPhysics"));
+                if (serializedObject.FindProperty("m_DedicatedPhysics").boolValue)
+                {
+                    EditorGUILayout.PropertyField(
+                        serializedObject.FindProperty("m_PhysicsDeltaTime")
+                    );
+                    EditorGUILayout.PropertyField(
+                        serializedObject.FindProperty("m_PhysicsSubsteps")
+                    );
+                    EditorGUILayout.HelpBox(
+                        "Dedicated training controls all 3D physics. Stop other physics drivers and use phased environments.",
+                        MessageType.Info
+                    );
+                }
             }
             EditorGUILayout.HelpBox(
                 "Environment ids follow the Environments list order. With an empty list, Environment or the local component serves as environment 0.",

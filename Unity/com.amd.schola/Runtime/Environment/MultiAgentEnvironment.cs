@@ -19,7 +19,7 @@ namespace AMD.Schola
     /// </remarks>
     [DisallowMultipleComponent]
     [AddComponentMenu("Schola/Multi Agent Environment")]
-    public sealed class MultiAgentEnvironment : ScholaEnvironmentComponent, IScholaEnvironment
+    public sealed class MultiAgentEnvironment : ScholaEnvironmentComponent, IPhasedScholaEnvironment
     {
         [Serializable]
         sealed class AgentSlot
@@ -234,5 +234,25 @@ namespace AMD.Schola
                 && slot.Agent != null
                 && string.Equals(slot.Agent.name, id, StringComparison.Ordinal);
         }
+
+        public bool RequiresPhysicsStepping => Binder.RequiresPhysicsStepping;
+        public UnityEngine.PhysicsScene PhysicsScene => Binder.PhysicsScene;
+        public IReadOnlyCollection<UnityEngine.Rigidbody> PhysicsBodies => Binder.PhysicsBodies;
+
+        public void ValidateActions(IReadOnlyDictionary<string, Point> actions) =>
+            Binder.ValidateActions(actions, nameof(MultiAgentEnvironment));
+
+        public void ApplyActions(IReadOnlyDictionary<string, Point> actions) =>
+            Binder.ApplyActions(actions, nameof(MultiAgentEnvironment));
+
+        public void ApplyPhysics(float deltaTime) => Binder.ApplyPhysics(deltaTime);
+
+        public IReadOnlyDictionary<string, AgentState> CollectStates(
+            IReadOnlyDictionary<string, Point> actions
+        ) => Binder.CollectStates(actions);
+
+        public void SetActiveAgents(IEnumerable<string> ids) => Binder.SetActiveAgents(ids);
+
+        public void ReleasePhysics() => Binder.ReleasePhysics();
     }
 }

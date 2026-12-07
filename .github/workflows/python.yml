@@ -1,6 +1,4 @@
-# Regression guard for AMD's existing Python package. Our team should not normally change
-# Resources/python, so this only checks that nothing we touch breaks it. Called by ci.yml
-# when Resources/python/, Test/, Proto/ or pytest.ini change. Target runtime: under 5 minutes.
+# Python regression and visual PPO training coverage. Called by ci.yml.
 
 name: Python
 
@@ -10,7 +8,7 @@ on:
 jobs:
   python:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -26,18 +24,18 @@ jobs:
         run: >
           python -m pip install
           --group Resources/python/pyproject.toml:test
-          -e "./Resources/python[sb3]"
+          -e "./Resources/python[sb3,rllib]"
           pyyaml
           "cyclopts<5"
       - name: Run Python regression tests
         run: >
           python -m pytest Test/core Test/scripts Test/sb3
-          --import-mode=importlib -n 0 --timeout=60
+          --import-mode=importlib -n 0 --timeout=180
           --ignore=Test/core/test_ubt.py
           --ignore=Test/sb3/test_async_env.py
           --ignore=Test/sb3/test_env.py
       - name: Test Unity training adapter
         run: >
           python -m pytest Test/unity --confcutdir=Test/unity
-          --import-mode=importlib -n 0 --timeout=60
+          --import-mode=importlib -n 0 --timeout=180
 

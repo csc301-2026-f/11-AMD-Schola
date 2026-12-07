@@ -65,8 +65,27 @@ namespace AMD.Schola.Tests.Training
             }
         }
 
+        static double s_ReadyAfter;
+
         public static void Run()
         {
+            s_ReadyAfter = EditorApplication.timeSinceStartup + 2;
+            EditorApplication.update -= StartWhenReady;
+            EditorApplication.update += StartWhenReady;
+        }
+
+        static void StartWhenReady()
+        {
+            // Initial package import can compile again after executeMethod. Never start
+            // native gRPC threads until imports and domain reloads have settled.
+            if (EditorApplication.isCompiling || EditorApplication.isUpdating)
+            {
+                s_ReadyAfter = EditorApplication.timeSinceStartup + 2;
+                return;
+            }
+            if (EditorApplication.timeSinceStartup < s_ReadyAfter)
+                return;
+            EditorApplication.update -= StartWhenReady;
             if (s_Server != null && s_Server.IsRunning)
                 return;
             var previous = GameObject.Find("US4 integration environment");
@@ -78,6 +97,8 @@ namespace AMD.Schola.Tests.Training
                 System.Environment.GetEnvironmentVariable("SCHOLA_TEST_UNITY_PORT") ?? "8000"
             );
             var server = root.AddComponent<GrpcTrainingServer>();
+            server.DedicatedPhysics = Parity;
+
             var count = Math.Max(
                 1,
                 int.Parse(
@@ -89,7 +110,11 @@ namespace AMD.Schola.Tests.Training
             {
                 var environmentRoot = new GameObject($"Environment {i}");
                 environmentRoot.transform.SetParent(root.transform);
-                environmentRoot.transform.localPosition = new Vector3(0, 0, i * agentCount);
+                environmentRoot.transform.localPosition = Parity
+                    ? new Vector3(i * 30, 0, 0)
+                    : new Vector3(0, 0, i * agentCount);
+                if (Parity)
+                    CreateArena(environmentRoot);
                 environments[i] =
                     agentCount > 1
                         ? CreateMultiAgent(environmentRoot, agentCount)
@@ -147,8 +172,67 @@ namespace AMD.Schola.Tests.Training
             return environment;
         }
 
+        static bool Parity =>
+            System.Environment.GetEnvironmentVariable("SCHOLA_TEST_UNITY_PARITY") == "1";
+
+        static void CreateArena(GameObject root)
+        {
+            var floor = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            floor.transform.SetParent(root.transform, false);
+            floor.transform.localPosition = new Vector3(0, -1, 0);
+            floor.transform.localScale = new Vector3(20, 1, 20);
+            var wall = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            wall.transform.SetParent(root.transform, false);
+            wall.transform.localPosition = new Vector3(0, 1, 4);
+            wall.transform.localScale = new Vector3(8, 3, 1);
+            var material = new Material(Shader.Find("Unlit/Color"));
+            material.color = Color.red;
+            wall.GetComponent<Renderer>().sharedMaterial = material;
+        }
+
+        static ScholaAgent BindParityAgent(GameObject agentObject)
+        {
+            var body = agentObject.AddComponent<Rigidbody>();
+            body.useGravity = false;
+            body.constraints =
+                RigidbodyConstraints.FreezeRotationX
+                | RigidbodyConstraints.FreezeRotationZ
+                | RigidbodyConstraints.FreezePositionY;
+            agentObject.AddComponent<CapsuleCollider>();
+            var position = agentObject.AddComponent<PositionSensor>();
+            position.ObservationKey = "position";
+            var rays = agentObject.AddComponent<RaycastSensor>();
+            var cameraObject = new GameObject("Observation Camera");
+            cameraObject.transform.SetParent(agentObject.transform, false);
+            cameraObject.transform.localPosition = new Vector3(0, .5f, 0);
+            var camera = cameraObject.AddComponent<Camera>();
+            camera.enabled = false;
+            camera.clearFlags = CameraClearFlags.SolidColor;
+            camera.backgroundColor = Color.blue;
+            var image = cameraObject.AddComponent<CameraSensor>();
+            image.CaptureCamera = camera;
+            image.Width = image.Height = 36;
+            var movement = agentObject.AddComponent<MovementActuator>();
+            movement.Body = body;
+            var rotation = agentObject.AddComponent<RotationActuator>();
+            rotation.Body = body;
+            var teleport = agentObject.AddComponent<TeleportActuator>();
+            teleport.Body = body;
+            teleport.StepDistance = new Vector3(.1f, .1f, .1f);
+            teleport.InputMode =
+                System.Environment.GetEnvironmentVariable("SCHOLA_TEST_UNITY_DISCRETE") == "1"
+                    ? TeleportInputMode.NativeDiscrete
+                    : TeleportInputMode.SB3Continuous;
+            var agent = agentObject.AddComponent<ScholaAgent>();
+            agent.SetSensors(new ISensor[] { position, rays, image });
+            agent.SetActuators(new IActuator[] { movement, rotation, teleport });
+            return agent;
+        }
+
         static ScholaAgent BindTranslateAgent(GameObject agentObject)
         {
+            if (Parity)
+                return BindParityAgent(agentObject);
             var sensor = agentObject.AddComponent<PositionSensor>();
             sensor.ObservationKey = "position";
             var actuator = agentObject.AddComponent<TranslateActuator>();

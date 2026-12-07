@@ -7,6 +7,7 @@ namespace AMD.Schola
     /// <summary>
     /// Scene-backed sensor that reads <see cref="Transform.position"/> into a fixed-length BoxPoint (x, y, z).
     /// </summary>
+    [AddComponentMenu("Schola/Sensors/Position Sensor")]
     public sealed class PositionSensor : MonoBehaviour, ISensor
     {
         const int DimensionCount = 3;

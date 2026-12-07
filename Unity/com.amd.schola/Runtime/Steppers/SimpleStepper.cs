@@ -108,6 +108,11 @@ namespace AMD.Schola
                 actions.Add(action);
             }
 
+            // Validate the whole decision batch before any agent changes the scene.
+            for (var i = 0; i < m_Agents.Count; i++)
+                if (m_Agents[i] is ScholaAgent scholaAgent)
+                    scholaAgent.ValidateAction(actions[i]);
+
             // 3. Hand each agent the action that was chosen for it.
             for (var i = 0; i < m_Agents.Count; i++)
             {

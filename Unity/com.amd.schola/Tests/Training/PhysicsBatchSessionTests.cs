@@ -1,0 +1,235 @@
+// Copyright (c) 2026 Advanced Micro Devices, Inc. All Rights Reserved.
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using AMD.Schola.Training;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace AMD.Schola.Tests.Training
+{
+    public sealed class PhysicsRewardProbe : MonoBehaviour, IReward, IEpisodeStatus
+    {
+        public int Length = int.MaxValue;
+        public Rigidbody Other;
+        public float OtherPosition;
+        int m_Count;
+
+        public float ComputeReward()
+        {
+            m_Count++;
+            if (Other != null)
+                OtherPosition = Other.position.x;
+            return transform.position.x;
+        }
+
+        public void GetStatus(out bool terminated, out bool truncated)
+        {
+            terminated = m_Count >= Length;
+            truncated = false;
+        }
+
+        public void OnEpisodeReset()
+        {
+            m_Count = 0;
+        }
+    }
+
+    public sealed class PhysicsBatchSessionTests
+    {
+        readonly List<GameObject> m_Objects = new List<GameObject>();
+        readonly List<Rigidbody> m_Bodies = new List<Rigidbody>();
+        readonly List<PhysicsRewardProbe> m_Probes = new List<PhysicsRewardProbe>();
+        TrainingBatchSession m_Batch;
+        SimulationMode m_Mode;
+
+        [SetUp]
+        public void Setup()
+        {
+            m_Mode = Physics.simulationMode;
+        }
+
+        [TearDown]
+        public void Cleanup()
+        {
+            m_Batch?.Dispose();
+            foreach (var item in m_Objects)
+                UnityEngine.Object.DestroyImmediate(item);
+            m_Objects.Clear();
+            m_Bodies.Clear();
+            m_Probes.Clear();
+            Physics.simulationMode = m_Mode;
+        }
+
+        IScholaEnvironment Environment(string name)
+        {
+            var root = new GameObject(name);
+            m_Objects.Add(root);
+            var body = root.AddComponent<Rigidbody>();
+            body.useGravity = false;
+            m_Bodies.Add(body);
+            var agent = root.AddComponent<ScholaAgent>();
+            var sensor = root.AddComponent<PositionSensor>();
+            var movement = root.AddComponent<MovementActuator>();
+            movement.Axes = ActuatorAxes.X;
+            movement.LocalSpace = false;
+            agent.SetSensors(new ISensor[] { sensor });
+            agent.SetActuators(new IActuator[] { movement });
+            m_Probes.Add(root.AddComponent<PhysicsRewardProbe>());
+            var env = root.AddComponent<MultiAgentEnvironment>();
+            env.AddAgent("bot", agent);
+            return env;
+        }
+
+        TrainingResponse Handle(string command, int resetMode = 2, float action = 1)
+        {
+            var request = new TrainingRequest { command = command, autoreset = resetMode };
+            if (command == "step" || command == "reset")
+                request.environments = m_Bodies
+                    .Select(
+                        (_, i) =>
+                            new TrainingEnvironmentRequest
+                            {
+                                id = i,
+                                actions = new[]
+                                {
+                                    new TrainingAgentAction
+                                    {
+                                        id = "bot",
+                                        action = TrainingWire.EncodePoint(
+                                            new DictPoint
+                                            {
+                                                Points =
+                                                {
+                                                    ["movement"] = new BoxPoint
+                                                    {
+                                                        Values = { action },
+                                                    },
+                                                },
+                                            }
+                                        ),
+                                    },
+                                },
+                            }
+                    )
+                    .ToArray();
+            return m_Batch.Handle(request);
+        }
+
+        void Start(int mode = 2)
+        {
+            m_Batch = new TrainingBatchSession(new[] { Environment("a"), Environment("b") }, 0.02f);
+            Assert.That(Handle("start", mode).ok, Is.True);
+            Assert.That(Handle("reset").ok, Is.True);
+        }
+
+        [Test]
+        public void SharedSceneAdvancesOnceAndBothActionsPrecedeObservations()
+        {
+            Start();
+            m_Probes[0].Other = m_Bodies[1];
+            m_Probes[1].Other = m_Bodies[0];
+            var response = Handle("step");
+            Assert.That(response.ok, Is.True, response.error);
+            foreach (var body in m_Bodies)
+                Assert.That(body.position.x, Is.EqualTo(0.004).Within(0.0001));
+            foreach (var probe in m_Probes)
+                Assert.That(probe.OtherPosition, Is.EqualTo(0.004).Within(0.0001));
+            Assert.That(Physics.simulationMode, Is.EqualTo(SimulationMode.Script));
+            m_Batch.Dispose();
+            Assert.That(Physics.simulationMode, Is.EqualTo(m_Mode));
+        }
+
+        [Test]
+        public void InvalidBatchRetainsClockAndResetClearsVelocityAndCommands()
+        {
+            Start();
+            Assert.That(Handle("step").ok, Is.True);
+            var positions = m_Bodies.Select(b => b.position).ToArray();
+            Assert.That(Handle("step", action: 2).ok, Is.False);
+            Assert.That(Physics.simulationMode, Is.EqualTo(SimulationMode.Script));
+            for (var i = 0; i < m_Bodies.Count; i++)
+                Assert.That(m_Bodies[i].position, Is.EqualTo(positions[i]));
+            Assert.That(Handle("reset").ok, Is.True);
+            foreach (var body in m_Bodies)
+            {
+                Assert.That(body.position, Is.EqualTo(Vector3.zero));
+                Assert.That(body.linearVelocity, Is.EqualTo(Vector3.zero));
+            }
+            Assert.That(Handle("step", action: 0).ok, Is.True);
+            foreach (var body in m_Bodies)
+                Assert.That(body.position, Is.EqualTo(Vector3.zero));
+        }
+
+        [Test]
+        public void CompletedBodyRemainsFrozenWhileAnotherEnvironmentSteps()
+        {
+            Start();
+            m_Probes[0].Length = 1;
+            Assert.That(Handle("step").ok, Is.True);
+            var position = m_Bodies[0].position;
+            Assert.That(m_Bodies[0].isKinematic, Is.True);
+            m_Bodies[0].useGravity = true;
+            for (var i = 0; i < 4; i++)
+                Assert.That(Handle("step").ok, Is.True);
+            Assert.That(m_Bodies[0].position, Is.EqualTo(position));
+            Assert.That(m_Bodies[1].position.x, Is.GreaterThan(position.x));
+            m_Batch.Dispose();
+            Assert.That(m_Bodies[0].isKinematic, Is.False);
+        }
+
+        [Test]
+        public void NextStepResetOnlyBodyDoesNotAdvanceWithOtherWorlds()
+        {
+            Start(1);
+            m_Probes[0].Length = 1;
+            Assert.That(Handle("step").ok, Is.True);
+            Assert.That(Handle("step").ok, Is.True);
+            Assert.That(m_Bodies[0].position, Is.EqualTo(Vector3.zero));
+            Assert.That(m_Bodies[1].position.x, Is.EqualTo(0.012).Within(0.0001));
+        }
+
+        [Test]
+        public void SameStepCollectsAllTerminalStatesBeforeAnyReset()
+        {
+            Start(0);
+            foreach (var probe in m_Probes)
+                probe.Length = 1;
+            m_Probes[0].Other = m_Bodies[1];
+            m_Probes[1].Other = m_Bodies[0];
+            var response = Handle("step");
+            Assert.That(response.ok, Is.True, response.error);
+            foreach (var env in response.environments)
+            {
+                Assert.That(env.hasInitial, Is.True);
+                Assert.That(env.states[0].reward, Is.EqualTo(0.004).Within(0.0001));
+                Assert.That(
+                    env.initialStates[0].observations.Last(n => n.kind == "box").values[0],
+                    Is.Zero
+                );
+            }
+            foreach (var probe in m_Probes)
+                Assert.That(probe.OtherPosition, Is.EqualTo(0.004).Within(0.0001));
+        }
+
+        [Test]
+        public void PhysicsOwnershipIsExclusive()
+        {
+            Start();
+            Assert.Throws<InvalidOperationException>(() =>
+                PhysicsStepCoordinator.AcquireInference(m_Bodies, this)
+            );
+            var second = new TrainingBatchSession(new[] { Environment("other") }, 0.02f);
+            try
+            {
+                Assert.That(second.Handle(new TrainingRequest { command = "start" }).ok, Is.False);
+            }
+            finally
+            {
+                second.Dispose();
+            }
+            Assert.That(Physics.simulationMode, Is.EqualTo(SimulationMode.Script));
+        }
+    }
+}

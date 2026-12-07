@@ -300,3 +300,7 @@ short optimizer run; it does not measure task convergence or player/IL2CPP suppo
 Run EditMode tests in Unity Test Runner and `Test/unity` under pytest before
 merging training changes. Live Editor numbers vary by host; treat CI
 `unity-tests` and `python` jobs as the source of truth.
+
+## Physics actuators and camera observations
+
+See [Modular sensors, actuators, and visual training](sensors-and-actuators.md) for component setup, dedicated physics ownership, SB3 teleport compatibility, and visual PPO training/export.

@@ -147,6 +147,55 @@ namespace AMD.Schola.Tests.Policies
             Assert.That(m_Runner.StartRunning(), Is.False);
         }
 
+        [Test]
+        public void PhysicsRunner_HoldsMovementBetweenDecisions_AndClearsOnStop()
+        {
+            var body = m_AgentObject.AddComponent<Rigidbody>();
+            body.useGravity = false;
+            body.linearDamping = 0;
+            var movement = m_AgentObject.AddComponent<MovementActuator>();
+            movement.ActionKey = "translate";
+            movement.Body = body;
+            movement.Axes = ActuatorAxes.X | ActuatorAxes.Y | ActuatorAxes.Z;
+            movement.Acceleration = 10;
+            m_Agent.SetActuators(new IActuator[] { movement });
+            m_AgentObject.transform.position = new Vector3(2, 0, 0);
+            m_Runner.Model = LoadModel(ReachTargetPath);
+            m_Runner.PhysicsStepping = true;
+            m_Runner.FramesPerStep = 3;
+            var previous = Physics.simulationMode;
+            Assert.That(m_Runner.StartRunning(), Is.True);
+            try
+            {
+                Physics.simulationMode = SimulationMode.Script;
+                Physics.SyncTransforms();
+                RunFixedUpdate();
+                Physics.Simulate(Time.fixedDeltaTime);
+                var first = body.linearVelocity.x;
+                Assert.That(first, Is.LessThan(0));
+                RunFixedUpdate();
+                Physics.Simulate(Time.fixedDeltaTime);
+                Assert.That(body.linearVelocity.x, Is.EqualTo(first * 2).Within(0.001f));
+                m_Runner.StopRunning();
+                body.linearVelocity = Vector3.zero;
+                movement.ApplyPhysics(Time.fixedDeltaTime);
+                Physics.Simulate(Time.fixedDeltaTime);
+                Assert.That(body.linearVelocity, Is.EqualTo(Vector3.zero));
+            }
+            finally
+            {
+                m_Runner.StopRunning();
+                Physics.simulationMode = previous;
+            }
+        }
+
+        void RunFixedUpdate()
+        {
+            typeof(PolicyRunner)
+                .GetMethod("FixedUpdate", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(m_Runner, null);
+        }
+
         // PolicyRunner.Update does not run in Edit Mode, so this drives the same
         // stepper/policy/agent loop directly. Without action clamping, the first step would
         // throw because TranslateActuator rejects the model's raw output (about +/-2).

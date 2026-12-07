@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Unity.InferenceEngine;
 using UnityEngine;
 
@@ -26,6 +27,28 @@ namespace AMD.Schola
         [SerializeField, Min(1)]
         int m_FramesPerStep = 1;
 
+        [
+            SerializeField,
+            Tooltip(
+                "Use FixedUpdate and apply held Rigidbody commands each tick. Enable for physics actuators."
+            )
+        ]
+        bool m_PhysicsStepping;
+        bool m_RunningPhysics;
+        IPhysicsActuator[] m_PhysicsActuators = Array.Empty<IPhysicsActuator>();
+        IDisposable m_PhysicsLease;
+        public bool PhysicsStepping
+        {
+            get => m_PhysicsStepping;
+            set
+            {
+                if (IsRunning)
+                    throw new InvalidOperationException(
+                        "Stop the runner before changing its clock."
+                    );
+                m_PhysicsStepping = value;
+            }
+        }
         SentisPolicy m_Policy;
         IStepper m_Stepper;
         int m_FrameCounter;
@@ -70,7 +93,31 @@ namespace AMD.Schola
             StopRunning();
         }
 
+        void OnDisable() => StopRunning();
+
         void Update()
+        {
+            if (!m_RunningPhysics)
+                RunStep();
+        }
+
+        void FixedUpdate()
+        {
+            if (!m_RunningPhysics || m_Stepper == null)
+                return;
+            RunStep();
+            if (m_Stepper != null)
+                foreach (var actuator in m_PhysicsActuators)
+                {
+                    // A removed agent must not keep driving its surviving Rigidbody.
+                    if (m_Agents.Any(a => a != null && a.Actuators.Contains((IActuator)actuator)))
+                        actuator.ApplyPhysics(Time.fixedDeltaTime);
+                    else
+                        actuator.ClearPhysicsAction();
+                }
+        }
+
+        void RunStep()
         {
             if (m_Stepper == null)
             {
@@ -133,19 +180,69 @@ namespace AMD.Schola
                 return false;
             }
 
-            var policy = new SentisPolicy(m_Model, m_Backend);
-            var stepper = new SimpleStepper();
-            if (!stepper.Init(agents, policy))
+            try
             {
-                // SimpleStepper and SentisPolicy already logged the reason.
-                policy.Dispose();
+                foreach (var agent in m_Agents.Where(a => a != null))
+                {
+                    foreach (var sensor in agent.Sensors)
+                        sensor?.InitSensor();
+                    foreach (var actuator in agent.Actuators)
+                        actuator?.InitActuator();
+                }
+                m_PhysicsActuators = m_Agents
+                    .Where(a => a != null)
+                    .SelectMany(a => a.Actuators)
+                    .OfType<IPhysicsActuator>()
+                    .Distinct()
+                    .ToArray();
+                if (
+                    !m_PhysicsStepping
+                    && m_PhysicsActuators.Any(a => a.Body != null && !(a is TeleportActuator))
+                )
+                    throw new InvalidOperationException(
+                        "Enable Physics Stepping on Policy Runner for Rigidbody actuators."
+                    );
+                if (m_PhysicsStepping)
+                    m_PhysicsLease = PhysicsStepCoordinator.AcquireInference(
+                        m_PhysicsActuators.Select(a => a.Body),
+                        this
+                    );
+                m_RunningPhysics = m_PhysicsStepping;
+            }
+            catch (Exception error)
+            {
+                StopRunning();
+                Debug.LogError(
+                    $"Policy Runner could not initialize components: {error.Message}",
+                    this
+                );
                 return false;
             }
-
-            m_Policy = policy;
-            m_Stepper = stepper;
-            m_FrameCounter = 0;
-            return true;
+            var policy = new SentisPolicy(m_Model, m_Backend);
+            try
+            {
+                var stepper = new SimpleStepper();
+                if (!stepper.Init(agents, policy))
+                {
+                    policy.Dispose();
+                    StopRunning();
+                    return false;
+                }
+                m_Policy = policy;
+                m_Stepper = stepper;
+                m_FrameCounter = m_RunningPhysics ? m_FramesPerStep - 1 : 0;
+                return true;
+            }
+            catch (Exception error)
+            {
+                policy.Dispose();
+                StopRunning();
+                Debug.LogError(
+                    $"Policy Runner could not initialize its policy: {error.Message}",
+                    this
+                );
+                return false;
+            }
         }
 
         /// <summary>
@@ -154,6 +251,12 @@ namespace AMD.Schola
         public void StopRunning()
         {
             m_Stepper = null;
+            foreach (var actuator in m_PhysicsActuators)
+                actuator.ClearPhysicsAction();
+            m_PhysicsActuators = Array.Empty<IPhysicsActuator>();
+            m_PhysicsLease?.Dispose();
+            m_PhysicsLease = null;
+            m_RunningPhysics = false;
 
             if (m_Policy != null)
             {

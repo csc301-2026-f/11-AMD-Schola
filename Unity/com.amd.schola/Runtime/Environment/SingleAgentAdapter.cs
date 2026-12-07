@@ -15,7 +15,7 @@ namespace AMD.Schola
     /// as the <see cref="IScholaEnvironment"/> they call. Prefer resolving once via
     /// <see cref="SingleAgentEnvironment.AsTrainingEnvironment"/>.
     /// </remarks>
-    public sealed class SingleAgentAdapter : IScholaEnvironment
+    public sealed class SingleAgentAdapter : IPhasedScholaEnvironment
     {
         /// <summary>Wire key for the lone agent. Matches Unreal.</summary>
         public const string DefaultAgentId = "SingleAgent";
@@ -65,5 +65,25 @@ namespace AMD.Schola
         public IReadOnlyDictionary<string, AgentState> Step(
             IReadOnlyDictionary<string, Point> actions
         ) => m_Binder.Step(actions, nameof(SingleAgentEnvironment));
+
+        public bool RequiresPhysicsStepping => m_Binder.RequiresPhysicsStepping;
+        public UnityEngine.PhysicsScene PhysicsScene => m_Binder.PhysicsScene;
+        public IReadOnlyCollection<UnityEngine.Rigidbody> PhysicsBodies => m_Binder.PhysicsBodies;
+
+        public void ValidateActions(IReadOnlyDictionary<string, Point> actions) =>
+            m_Binder.ValidateActions(actions, nameof(SingleAgentEnvironment));
+
+        public void ApplyActions(IReadOnlyDictionary<string, Point> actions) =>
+            m_Binder.ApplyActions(actions, nameof(SingleAgentEnvironment));
+
+        public void ApplyPhysics(float deltaTime) => m_Binder.ApplyPhysics(deltaTime);
+
+        public IReadOnlyDictionary<string, AgentState> CollectStates(
+            IReadOnlyDictionary<string, Point> actions
+        ) => m_Binder.CollectStates(actions);
+
+        public void SetActiveAgents(IEnumerable<string> ids) => m_Binder.SetActiveAgents(ids);
+
+        public void ReleasePhysics() => m_Binder.ReleasePhysics();
     }
 }

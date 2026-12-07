@@ -231,8 +231,22 @@ namespace AMD.Schola.Training
                 case PythonEnvironmentType.CustomPythonPath:
                     return new LaunchableScript(FullPath(CustomPythonPath), scriptCommand);
                 default:
-                    return new LaunchableScript("python", scriptCommand);
+                    return new LaunchableScript(
+                        SystemPythonExecutable(Application.platform),
+                        scriptCommand
+                    );
             }
+        }
+
+        static string SystemPythonExecutable(RuntimePlatform platform)
+        {
+            return
+                platform == RuntimePlatform.OSXEditor
+                || platform == RuntimePlatform.OSXPlayer
+                || platform == RuntimePlatform.LinuxEditor
+                || platform == RuntimePlatform.LinuxPlayer
+                ? "python3"
+                : "python";
         }
 
         static string FullPath(string path)

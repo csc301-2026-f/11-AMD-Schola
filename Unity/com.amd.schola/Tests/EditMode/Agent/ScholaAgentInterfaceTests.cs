@@ -3,9 +3,11 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using AMD.Schola;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.TestTools;
 
 namespace AMD.Schola.Tests.Agent
 {
@@ -209,6 +211,154 @@ namespace AMD.Schola.Tests.Agent
             Assert.That(sibling.transform.localPosition.x, Is.EqualTo(2f).Within(Tolerance));
         }
 
+        [Test]
+        public void Init_InitialisesEverySensorAndActuator()
+        {
+            var agent = CreateAgent(out var sensor, out var actuator);
+            agent.SetSensors(new ISensor[] { sensor });
+            agent.SetActuators(new IActuator[] { actuator });
+
+            agent.Init();
+
+            Assert.That(sensor.InitCalls, Is.EqualTo(1));
+            Assert.That(actuator.InitCalls, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void Init_WithoutSensorsOrActuators_WarnsForEach()
+        {
+            var agentGo = new GameObject("EmptyAgent");
+            agentGo.transform.SetParent(m_Root.transform);
+            var agent = agentGo.AddComponent<ScholaAgent>();
+
+            LogAssert.Expect(LogType.Warning, new Regex("has no sensors"));
+            LogAssert.Expect(LogType.Warning, new Regex("has no actuators"));
+            agent.Init();
+        }
+
+        [Test]
+        public void SimpleStepperInit_InitialisesScholaAgentComponents()
+        {
+            var agent = CreateAgent(out var sensor, out var actuator);
+            agent.SetSensors(new ISensor[] { sensor });
+            agent.SetActuators(new IActuator[] { actuator });
+            var stepper = new SimpleStepper();
+
+            var ok = stepper.Init(new IAgent[] { agent }, new AcceptingPolicy());
+
+            Assert.That(ok, Is.True);
+            Assert.That(sensor.InitCalls, Is.EqualTo(1));
+            Assert.That(actuator.InitCalls, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void DuplicateObservationKey_WarnsAndLastSensorWins()
+        {
+            var agent = CreateAgent(out var first, out _);
+            var second = agent.gameObject.AddComponent<ConstantSensor>();
+            first.Value = 1f;
+            second.Value = 9f;
+            agent.SetSensors(new ISensor[] { first, second });
+
+            LogAssert.Expect(LogType.Warning, new Regex("Duplicate observation key 'constant'"));
+            var space = (DictSpace)agent.Define();
+            var observation = (DictPoint)agent.Observe();
+
+            Assert.That(space.Spaces.Keys, Is.EquivalentTo(new[] { ConstantKey }));
+            Assert.That(
+                ((BoxPoint)observation.Points[ConstantKey]).Values[0],
+                Is.EqualTo(9f).Within(Tolerance)
+            );
+        }
+
+        [Test]
+        public void DuplicateActionKey_LastActuatorValidatesAndActs()
+        {
+            var agent = CreateAgent(out _, out var recording);
+            var bounded = agent.gameObject.AddComponent<BoundedActuator>();
+
+            // Bounded comes first, so the later unbounded actuator owns the key.
+            agent.SetActuators(new IActuator[] { bounded, recording });
+            agent.Act(Action(RecordKey, 4f));
+
+            Assert.That(recording.Received, Is.EqualTo(new[] { 4f }));
+            Assert.That(bounded.Received, Is.Empty);
+
+            // Reversed, the bounded actuator owns the key and rejects 4. Nothing moves.
+            agent.SetActuators(new IActuator[] { recording, bounded });
+            Assert.Throws<ArgumentException>(() => agent.Act(Action(RecordKey, 4f)));
+            Assert.That(recording.Received, Has.Count.EqualTo(1));
+            Assert.That(bounded.Received, Is.Empty);
+        }
+
+        [Test]
+        public void BlankObservationKey_ThrowsNamingComponent()
+        {
+            var agent = CreateAgent(out _, out _);
+            agent.gameObject.AddComponent<KeylessSensor>();
+            agent.SetSensors(new ISensor[] { agent.gameObject.GetComponent<KeylessSensor>() });
+
+            var defineError = Assert.Throws<InvalidOperationException>(() => agent.Define());
+            Assert.That(defineError.Message, Does.Contain("ObservationKey"));
+            Assert.That(defineError.Message, Does.Contain(nameof(KeylessSensor)));
+
+            Assert.Throws<InvalidOperationException>(() => agent.Observe());
+        }
+
+        [Test]
+        public void BlankActionKey_ThrowsNamingComponent()
+        {
+            var agent = CreateAgent(out _, out _);
+            agent.gameObject.AddComponent<KeylessActuator>();
+            agent.SetActuators(
+                new IActuator[] { agent.gameObject.GetComponent<KeylessActuator>() }
+            );
+
+            var defineError = Assert.Throws<InvalidOperationException>(() =>
+                agent.DefineActionSpace()
+            );
+            Assert.That(defineError.Message, Does.Contain("ActionKey"));
+            Assert.That(defineError.Message, Does.Contain(nameof(KeylessActuator)));
+
+            Assert.Throws<InvalidOperationException>(() => agent.Act(new DictPoint()));
+        }
+
+        [Test]
+        public void NullObservationSpace_Throws()
+        {
+            var agent = CreateAgent(out _, out _);
+            agent.gameObject.AddComponent<NullSpaceSensor>();
+            agent.SetSensors(new ISensor[] { agent.gameObject.GetComponent<NullSpaceSensor>() });
+
+            var error = Assert.Throws<InvalidOperationException>(() => agent.Define());
+            Assert.That(error.Message, Does.Contain("null observation space"));
+        }
+
+        [Test]
+        public void OnValidate_SnapsGameObjectToItsSingleSensor()
+        {
+            var agent = CreateAgent(out var sensor, out _);
+            // Simulates dropping the agent's own GameObject into the sensor list.
+            SetSerializedList(agent, "m_Sensors", agent);
+
+            InvokeOnValidate(agent);
+
+            Assert.That(GetSerializedList(agent, "m_Sensors")[0], Is.SameAs(sensor));
+        }
+
+        [Test]
+        public void OnValidate_AmbiguousGameObject_IsLeftAloneWithWarning()
+        {
+            var agent = CreateAgent(out _, out _);
+            agent.gameObject.AddComponent<ConstantSensor>();
+            SetSerializedList(agent, "m_Sensors", agent);
+
+            LogAssert.Expect(LogType.Warning, new Regex("cannot be replaced automatically"));
+            InvokeOnValidate(agent);
+
+            Assert.That(GetSerializedList(agent, "m_Sensors")[0], Is.SameAs(agent));
+        }
+
         ScholaAgent CreateAgent(out ConstantSensor sensor, out RecordingActuator actuator)
         {
             var agentGo = new GameObject("Agent");
@@ -230,6 +380,21 @@ namespace AMD.Schola.Tests.Agent
                 .SetValue(agent, new List<MonoBehaviour> { component });
         }
 
+        static List<MonoBehaviour> GetSerializedList(ScholaAgent agent, string field)
+        {
+            return (List<MonoBehaviour>)
+                typeof(ScholaAgent)
+                    .GetField(field, BindingFlags.Instance | BindingFlags.NonPublic)
+                    .GetValue(agent);
+        }
+
+        static void InvokeOnValidate(ScholaAgent agent)
+        {
+            typeof(ScholaAgent)
+                .GetMethod("OnValidate", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(agent, null);
+        }
+
         static BoxSpace OneValueSpace()
         {
             var space = new BoxSpace();
@@ -247,13 +412,25 @@ namespace AMD.Schola.Tests.Agent
             return box.Values[0];
         }
 
+        public sealed class AcceptingPolicy : IPolicy
+        {
+            public bool Init(InteractionDefinition definition) => true;
+
+            public bool Think(Point observations, out Point actions)
+            {
+                actions = new DictPoint();
+                return true;
+            }
+        }
+
         public sealed class ConstantSensor : MonoBehaviour, ISensor
         {
             public float Value = 3.5f;
+            public int InitCalls;
 
             public string ObservationKey => ConstantKey;
 
-            public void InitSensor() { }
+            public void InitSensor() => InitCalls++;
 
             public Space GetObservationSpace() => OneValueSpace();
 
@@ -263,6 +440,22 @@ namespace AMD.Schola.Tests.Agent
         public sealed class RecordingActuator : MonoBehaviour, IActuator
         {
             public readonly List<float> Received = new List<float>();
+            public int InitCalls;
+
+            public string ActionKey => RecordKey;
+
+            public void InitActuator() => InitCalls++;
+
+            public Space GetActionSpace() => OneValueSpace();
+
+            public void ValidateAction(Point action) => ReadOneValue(action);
+
+            public void TakeAction(Point action) => Received.Add(ReadOneValue(action));
+        }
+
+        public sealed class BoundedActuator : MonoBehaviour, IActuator
+        {
+            public readonly List<float> Received = new List<float>();
 
             public string ActionKey => RecordKey;
 
@@ -270,9 +463,57 @@ namespace AMD.Schola.Tests.Agent
 
             public Space GetActionSpace() => OneValueSpace();
 
+            public void ValidateAction(Point action)
+            {
+                if (ReadOneValue(action) > 1f)
+                {
+                    throw new ArgumentException(
+                        "Bounded actuator accepts at most 1.",
+                        nameof(action)
+                    );
+                }
+            }
+
+            public void TakeAction(Point action)
+            {
+                ValidateAction(action);
+                Received.Add(ReadOneValue(action));
+            }
+        }
+
+        public sealed class KeylessSensor : MonoBehaviour, ISensor
+        {
+            public string ObservationKey => null;
+
+            public void InitSensor() { }
+
+            public Space GetObservationSpace() => OneValueSpace();
+
+            public Point CollectObservations() => new BoxPoint { Values = { 0f } };
+        }
+
+        public sealed class KeylessActuator : MonoBehaviour, IActuator
+        {
+            public string ActionKey => "   ";
+
+            public void InitActuator() { }
+
+            public Space GetActionSpace() => OneValueSpace();
+
             public void ValidateAction(Point action) => ReadOneValue(action);
 
-            public void TakeAction(Point action) => Received.Add(ReadOneValue(action));
+            public void TakeAction(Point action) { }
+        }
+
+        public sealed class NullSpaceSensor : MonoBehaviour, ISensor
+        {
+            public string ObservationKey => ConstantKey;
+
+            public void InitSensor() { }
+
+            public Space GetObservationSpace() => null;
+
+            public Point CollectObservations() => new BoxPoint { Values = { 0f } };
         }
 
         public sealed class MovingActuator : MonoBehaviour, IActuator

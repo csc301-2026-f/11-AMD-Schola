@@ -116,6 +116,54 @@ namespace AMD.Schola.Tests.Sensors
             }
         }
 
+        [Test]
+        public void CollectObservations_LocalCoordinates_ReadsParentRelativePosition()
+        {
+            var parent = new GameObject("PositionSensor_LocalParent");
+            try
+            {
+                parent.transform.position = new Vector3(100f, 0f, 0f);
+                var child = new GameObject("PositionSensor_LocalChild");
+                child.transform.SetParent(parent.transform, false);
+                child.transform.localPosition = new Vector3(1f, 2f, 3f);
+
+                var sensor = child.AddComponent<PositionSensor>();
+                sensor.InitSensor();
+                sensor.Coordinates = CoordinateSpace.Local;
+
+                var local = (BoxPoint)sensor.CollectObservations();
+                Assert.That(local.Values[0], Is.EqualTo(1f).Within(Tolerance));
+                Assert.That(local.Values[1], Is.EqualTo(2f).Within(Tolerance));
+                Assert.That(local.Values[2], Is.EqualTo(3f).Within(Tolerance));
+
+                sensor.Coordinates = CoordinateSpace.World;
+
+                var world = (BoxPoint)sensor.CollectObservations();
+                Assert.That(world.Values[0], Is.EqualTo(101f).Within(Tolerance));
+                Assert.That(world.Values[1], Is.EqualTo(2f).Within(Tolerance));
+                Assert.That(world.Values[2], Is.EqualTo(3f).Within(Tolerance));
+            }
+            finally
+            {
+                Object.DestroyImmediate(parent);
+            }
+        }
+
+        [Test]
+        public void CollectObservations_DefaultCoordinates_AreWorld()
+        {
+            var go = new GameObject("PositionSensor_DefaultCoordinates");
+            try
+            {
+                var sensor = go.AddComponent<PositionSensor>();
+                Assert.That(sensor.Coordinates, Is.EqualTo(CoordinateSpace.World));
+            }
+            finally
+            {
+                Object.DestroyImmediate(go);
+            }
+        }
+
         static void AssertObservationMatchesSpace(BoxPoint point, BoxSpace space)
         {
             Assert.That(

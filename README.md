@@ -23,6 +23,10 @@ Jump to [Demo video](#demo-video) · [About](#about-this-project) · [Key featur
 
 Permission: Teaching team only
 
+**Try the demos yourself.** The [`deliverables/D5/`](deliverables/D5/README.md) folder has two ready-made demos, and its README explains how to open each one.
+- **FPS Defender** (macOS, Intel and Apple Silicon) is a playable shooter in which a trained Schola defender runs its ONNX model inside Unity, with no Python. The app is not notarized by Apple, so if macOS says it cannot be opened, Control-click it and choose **Open**.
+- **Crossroads** is a Unity project in which twelve Schola agents share one traffic environment. It opens in Unity 6000.3 and loads the package from this repository.
+
 ## About this project
 
 **Schola for Unity** brings AMD's open-source reinforcement learning toolkit, **Schola**, to the Unity game engine. It was built by CSC301 Team 11 ("Oscorp") at the University of Toronto for our partner **AMD** (GPUOpen team, contacts Alexander Cann and TianYue Liu).
@@ -245,7 +249,7 @@ This section is for whoever continues the project, whether that is AMD or a new 
 | `Resources/python/schola/scripts/unity.py` | None | The `schola unity train` command |
 | `Test/unity/` | None | Python tests for training, ONNX export, image models and live Unity runs |
 | `.github/workflows/` and `.github/scripts/` | None | CI, the release workflow and the small check scripts they run |
-| `deliverables/` | None | Course documents, which are not part of the product |
+| `deliverables/` | None | Course documents and the zipped demos in `D5/`, which are not part of the package |
 
 ### Set up a development copy
 

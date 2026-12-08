@@ -351,7 +351,7 @@ namespace AMD.Schola
         /// Live actuators with one entry per key, in first-seen order. When keys repeat, the
         /// last actuator with that key wins, matching <see cref="DefineActionSpace"/>.
         /// </summary>
-        List<IActuator> EffectiveActuators()
+        public IReadOnlyList<IActuator> EffectiveActuators()
         {
             var result = new List<IActuator>();
             var indexByKey = new Dictionary<string, int>(StringComparer.Ordinal);

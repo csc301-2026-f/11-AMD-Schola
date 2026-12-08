@@ -15,7 +15,7 @@ namespace AMD.Schola
     /// Schola's exporter names each model input after an observation key and each model output
     /// after an action key, so both spaces must be <see cref="DictSpace"/> and their keys must
     /// match the model's input and output names. Supports <see cref="BoxSpace"/> observations
-    /// or <see cref="DiscreteSpace"/> actions, one agent per call. Box actions are clamped to the
+    /// and Box, Discrete, or MultiDiscrete actions, one agent per call. MultiBinary actions are not supported. Box actions are clamped to the
     /// action space's bounds, matching how they were clipped during training.
     /// </remarks>
     public sealed class SentisPolicy : IPolicy, IDisposable
@@ -196,6 +196,27 @@ namespace AMD.Schola
                     }
 
                     action = new DiscretePoint { Value = value };
+                    return true;
+                }
+                case MultiDiscreteSpace categories:
+                {
+                    if (!(m_Worker.PeekOutput(key) is Tensor<int> output))
+                    {
+                        Debug.LogError($"Output '{key}' must be an integer MultiDiscrete tensor.");
+                        return false;
+                    }
+                    var values = output.DownloadToArray();
+                    if (
+                        values.Length != categories.High.Count
+                        || values.Where((v, i) => v < 0 || v >= categories.High[i]).Any()
+                    )
+                    {
+                        Debug.LogError(
+                            $"Output '{key}' does not match its MultiDiscrete categories."
+                        );
+                        return false;
+                    }
+                    action = new MultiDiscretePoint { Values = values.ToList() };
                     return true;
                 }
                 case BoxSpace box:

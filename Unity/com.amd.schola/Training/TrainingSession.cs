@@ -138,6 +138,63 @@ namespace AMD.Schola.Training
             }
         }
 
+        Dictionary<string, Point> m_PhysicsActions;
+        TrainingResponse m_PhysicsReset;
+        internal IPhasedScholaEnvironment PhasedEnvironment =>
+            m_Environment as IPhasedScholaEnvironment;
+
+        internal void PreparePhysicsStep(TrainingAgentAction[] entries)
+        {
+            ValidateStep(entries);
+            m_PhysicsReset = null;
+            m_PhysicsActions =
+                AllAgentsFinished && m_AutoReset == 1 ? null : DecodeActions(entries);
+            if (m_PhysicsActions != null)
+                PhasedEnvironment.ValidateActions(m_PhysicsActions);
+        }
+
+        internal bool BeginPhysicsStep()
+        {
+            if (m_PhysicsActions == null)
+            {
+                m_PhysicsReset = new TrainingResponse { states = Reset() };
+                PhasedEnvironment.SetActiveAgents(Array.Empty<string>());
+                return false;
+            }
+            PhasedEnvironment.ApplyActions(m_PhysicsActions);
+            return true;
+        }
+
+        internal TrainingResponse CollectPhysicsStep()
+        {
+            if (m_PhysicsReset != null)
+                return m_PhysicsReset;
+            var response = new TrainingResponse
+            {
+                states = EncodeStates(
+                    m_PhysicsActions,
+                    PhasedEnvironment.CollectStates(m_PhysicsActions)
+                ),
+            };
+            var active = new List<string>();
+            foreach (var id in m_AgentIds)
+                if (!m_Finished.ContainsKey(id))
+                    active.Add(id);
+            PhasedEnvironment.SetActiveAgents(active);
+            return response;
+        }
+
+        internal void FinishPhysicsStep(TrainingResponse response)
+        {
+            if (m_PhysicsReset == null && AllAgentsFinished && m_AutoReset == 0)
+            {
+                response.hasInitial = true;
+                response.initialStates = Reset();
+            }
+        }
+
+        internal void RequireReset() => m_NeedsReset = true;
+
         void EncodeDefinitions()
         {
             if (m_Definitions.Count == 0)

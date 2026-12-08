@@ -64,6 +64,7 @@ jobs:
           projectPath: Unity/com.amd.schola
           unityVersion: ${{ env.UNITY_VERSION }}
           testMode: editmode
+          customParameters: -nographics
           artifactsPath: artifacts/unity-tests
           githubToken: ${{ secrets.GITHUB_TOKEN }}
           checkName: Unity EditMode Test Results

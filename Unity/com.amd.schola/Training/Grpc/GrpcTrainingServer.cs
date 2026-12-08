@@ -51,6 +51,37 @@ namespace AMD.Schola.Training
         [SerializeField]
         int m_RequestTimeoutSeconds = 30;
 
+        [SerializeField, Tooltip("Dedicated training owns the 3D physics clock until stopped.")]
+        bool m_DedicatedPhysics;
+
+        [SerializeField, Min(0.001f)]
+        float m_PhysicsDeltaTime = 0.02f;
+
+        [SerializeField, Range(1, 100)]
+        int m_PhysicsSubsteps = 1;
+        public bool DedicatedPhysics
+        {
+            get => m_DedicatedPhysics;
+            set
+            {
+                if (m_Running)
+                    throw new InvalidOperationException(
+                        "Stop training before changing physics mode."
+                    );
+                m_DedicatedPhysics = value;
+            }
+        }
+        public float PhysicsDeltaTime
+        {
+            get => m_PhysicsDeltaTime;
+            set => m_PhysicsDeltaTime = value;
+        }
+        public int PhysicsSubsteps
+        {
+            get => m_PhysicsSubsteps;
+            set => m_PhysicsSubsteps = value;
+        }
+
         [
             SerializeField,
             Min(1),
@@ -288,9 +319,31 @@ namespace AMD.Schola.Training
                     this
                 );
             }
+            if (
+                m_DedicatedPhysics
+                && (
+                    !float.IsFinite(m_PhysicsDeltaTime)
+                    || m_PhysicsDeltaTime <= 0
+                    || m_PhysicsDeltaTime > 1
+                    || m_PhysicsSubsteps < 1
+                    || m_PhysicsSubsteps > 100
+                )
+            )
+                throw new ArgumentOutOfRangeException(
+                    nameof(PhysicsDeltaTime),
+                    "Dedicated physics requires a tick duration in (0, 1] and 1–100 substeps."
+                );
             var snapshot = ValidateEnvironments(environments);
             m_RegisteredEnvironments = Array.AsReadOnly(snapshot);
-            Listen(new TrainingBatchSession(snapshot), port, requestTimeoutSeconds);
+            Listen(
+                new TrainingBatchSession(
+                    snapshot,
+                    m_DedicatedPhysics ? m_PhysicsDeltaTime : 0,
+                    m_PhysicsSubsteps
+                ),
+                port,
+                requestTimeoutSeconds
+            );
         }
 
         static void ValidateEndpoint(int port, int requestTimeoutSeconds)
@@ -496,6 +549,7 @@ namespace AMD.Schola.Training
                     pending.Reply.TrySetException(StoppedException());
                 }
             }
+            m_Session?.Dispose();
             m_Script?.KillScript();
             if (m_Script != null && m_Script.HasPendingCleanup)
                 LastConnectionError =

@@ -200,7 +200,7 @@ Sources: `Runtime/`, `Training/`, `Inference/`, `Proto/GymConnector.proto`, `Res
 
 ## 2. Space / Point model
 
-**Takeaway:** Spaces describe legal shapes; points carry values. Default agents are Box leaves under Dict. Discrete and MultiBinary exist for nesting and training; `SentisPolicy` has no MultiBinary.
+**Takeaway:** Spaces describe legal shapes; points carry values. Built-in sensors use Box leaves under Dict; Teleport can use MultiDiscrete actions. Discrete, MultiDiscrete and MultiBinary exist for nesting and training; `SentisPolicy` has no MultiBinary.
 
 ```mermaid
 classDiagram
@@ -219,6 +219,9 @@ classDiagram
   class DiscreteSpace {
     +High int
   }
+  class MultiDiscreteSpace {
+    +List~int~ High
+  }
   class MultiBinarySpace {
     +Shape int
   }
@@ -235,6 +238,9 @@ classDiagram
   class DiscretePoint {
     +Value int
   }
+  class MultiDiscretePoint {
+    +List~int~ Values
+  }
   class MultiBinaryPoint {
     +Values List~bool~
   }
@@ -242,17 +248,19 @@ classDiagram
   Space <|-- BoxSpace
   Space <|-- DictSpace
   Space <|-- DiscreteSpace
+  Space <|-- MultiDiscreteSpace
   Space <|-- MultiBinarySpace
   DictSpace o-- Space
 
   Point <|-- BoxPoint
   Point <|-- DictPoint
   Point <|-- DiscretePoint
+  Point <|-- MultiDiscretePoint
   Point <|-- MultiBinaryPoint
   DictPoint o-- Point
 ```
 
-Session node kinds: `"dict"` | `"box"` | `"discrete"` | `"multi_binary"`, mapped to and from proto by `ProtoTrainingMapper`. Proto `MultiDiscrete` / `Text` are unimplemented in Unity.
+Session node kinds: `"dict"` | `"box"` | `"discrete"` | `"multi_discrete"` | `"multi_binary"`, mapped to and from proto by `ProtoTrainingMapper`. MultiDiscrete is supported through training, native Teleport, and Sentis integer outputs; proto `Text` is unimplemented in Unity.
 
 Sources: `Runtime/Spaces/`, `Runtime/Points/`, `Training/TrainingWire.cs`, `Training/Grpc/ProtoTrainingMapper.cs`.
 

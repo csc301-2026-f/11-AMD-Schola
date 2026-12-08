@@ -2,26 +2,51 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 
 namespace AMD.Schola.Training
 {
     /// <summary>Routes one main-thread request to an ordered set of environment sessions.</summary>
-    public sealed class TrainingBatchSession
+    public sealed class TrainingBatchSession : IDisposable
     {
+        readonly IScholaEnvironment[] m_Environments;
+        readonly float m_PhysicsDeltaTime;
+        readonly int m_PhysicsSubsteps;
+        PhysicsStepCoordinator m_Physics;
         readonly TrainingSession[] m_Sessions;
         readonly TrainingAgentState[][] m_CompletedStates;
         bool m_NeedsReset = true;
         bool m_Started;
         int m_AutoReset;
 
-        public TrainingBatchSession(IReadOnlyList<IScholaEnvironment> environments)
+        public TrainingBatchSession(
+            IReadOnlyList<IScholaEnvironment> environments,
+            float physicsDeltaTime = 0,
+            int physicsSubsteps = 1
+        )
         {
             if (environments == null || environments.Count == 0)
                 throw new ArgumentException(
                     "Register at least one environment.",
                     nameof(environments)
                 );
+            if (
+                float.IsNaN(physicsDeltaTime)
+                || float.IsInfinity(physicsDeltaTime)
+                || physicsDeltaTime < 0
+                || physicsDeltaTime > 1
+                || physicsSubsteps < 1
+                || physicsSubsteps > 100
+            )
+                throw new ArgumentOutOfRangeException(nameof(physicsDeltaTime));
+            if (physicsDeltaTime > 0 && environments.Any(e => !(e is IPhasedScholaEnvironment)))
+                throw new ArgumentException(
+                    "Dedicated physics requires IPhasedScholaEnvironment. Use a built-in environment or implement the phased contract."
+                );
+            m_Environments = environments.ToArray();
+            m_PhysicsDeltaTime = physicsDeltaTime;
+            m_PhysicsSubsteps = physicsSubsteps;
             m_Sessions = new TrainingSession[environments.Count];
             m_CompletedStates = new TrainingAgentState[environments.Count][];
             for (var i = 0; i < environments.Count; i++)
@@ -29,6 +54,135 @@ namespace AMD.Schola.Training
         }
 
         public TrainingResponse Handle(TrainingRequest request)
+        {
+            if (request?.command == "step" && m_Physics != null)
+                return HandlePhysicsStep(request);
+            if (request?.command == "start")
+                Dispose();
+            var result = HandleLegacy(request);
+            if (request?.command == "start" && result.ok)
+            {
+                try
+                {
+                    if (m_PhysicsDeltaTime > 0)
+                        m_Physics = new PhysicsStepCoordinator(
+                            m_Environments.Cast<IPhasedScholaEnvironment>()
+                        );
+                    else if (
+                        m_Environments
+                            .OfType<IPhasedScholaEnvironment>()
+                            .Any(e => e.RequiresPhysicsStepping)
+                    )
+                        throw new InvalidOperationException(
+                            "Enable Dedicated Physics on the training server for Rigidbody actuators."
+                        );
+                }
+                catch (Exception error)
+                {
+                    m_Started = false;
+                    m_NeedsReset = true;
+                    Debug.LogException(error);
+                    return new TrainingResponse { ok = false, error = error.Message };
+                }
+            }
+            if (request?.command == "close")
+                Dispose();
+            return result;
+        }
+
+        public void Dispose()
+        {
+            var physics = m_Physics;
+            m_Physics = null;
+            m_Started = false;
+            m_NeedsReset = true;
+            physics?.Dispose();
+        }
+
+        TrainingResponse HandlePhysicsStep(TrainingRequest request)
+        {
+            try
+            {
+                if (!m_Started || m_NeedsReset)
+                    throw new InvalidOperationException(
+                        "Start and reset all environments before stepping."
+                    );
+                var entries = request.environments;
+                if (m_Sessions.Length == 1 && (entries == null || entries.Length == 0))
+                    entries = new[]
+                    {
+                        new TrainingEnvironmentRequest { id = 0, actions = request.actions },
+                    };
+                if (entries == null || entries.Length != m_Sessions.Length)
+                    throw new ArgumentException("Supply one entry per registered environment.");
+                for (var i = 0; i < entries.Length; i++)
+                {
+                    if (entries[i] == null || entries[i].id != i)
+                        throw new ArgumentException(
+                            "Environment ids must match registration order."
+                        );
+                    if (m_CompletedStates[i] == null)
+                        m_Sessions[i].PreparePhysicsStep(entries[i].actions);
+                }
+                var active = new List<IPhasedScholaEnvironment>();
+                for (var i = 0; i < entries.Length; i++)
+                    if (m_CompletedStates[i] == null && m_Sessions[i].BeginPhysicsStep())
+                        active.Add(m_Sessions[i].PhasedEnvironment);
+                m_Physics.Step(active, m_PhysicsDeltaTime, m_PhysicsSubsteps);
+                var results = new TrainingResponse[m_Sessions.Length];
+                // All terminal observations must be captured before any SAME_STEP reset.
+                for (var i = 0; i < results.Length; i++)
+                    results[i] =
+                        m_CompletedStates[i] != null
+                            ? new TrainingResponse { states = CopyStates(m_CompletedStates[i]) }
+                            : m_Sessions[i].CollectPhysicsStep();
+                for (var i = 0; i < results.Length; i++)
+                {
+                    if (m_CompletedStates[i] != null)
+                        continue;
+                    m_Sessions[i].FinishPhysicsStep(results[i]);
+                    if (m_AutoReset == 2 && m_Sessions[i].IsCompleted)
+                        m_CompletedStates[i] = CopyStates(results[i].states);
+                }
+                if (
+                    m_Sessions.Length == 1
+                    && (request.environments == null || request.environments.Length == 0)
+                )
+                {
+                    results[0].environmentCount = 1;
+                    return results[0];
+                }
+                return new TrainingResponse
+                {
+                    environmentCount = results.Length,
+                    environments = results
+                        .Select(
+                            (r, i) =>
+                                new TrainingEnvironmentResponse
+                                {
+                                    id = i,
+                                    states = r.states,
+                                    hasInitial = r.hasInitial,
+                                    initialStates = r.initialStates,
+                                }
+                        )
+                        .ToArray(),
+                };
+            }
+            catch (Exception error)
+            {
+                m_NeedsReset = true;
+                foreach (var session in m_Sessions)
+                {
+                    session.RequireReset();
+                    session.PhasedEnvironment.SetActiveAgents(Array.Empty<string>());
+                }
+                Debug.LogException(error);
+                return new TrainingResponse { ok = false, error = error.Message };
+            }
+        }
+
+        TrainingResponse HandleLegacy(TrainingRequest request)
         {
             try
             {

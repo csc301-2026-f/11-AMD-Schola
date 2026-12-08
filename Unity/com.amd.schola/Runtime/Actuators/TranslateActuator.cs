@@ -9,7 +9,7 @@ namespace AMD.Schola
     /// Scene-backed actuator that applies a 3-float BoxPoint delta to the position.
     /// Moves <c>transform.position</c> by default; set <see cref="Coordinates"/> to Local to move <c>transform.localPosition</c>.
     /// </summary>
-    [AddComponentMenu("Schola/Translate Actuator")]
+    [AddComponentMenu("Schola/Actuators/Translate Actuator")]
     public sealed class TranslateActuator : MonoBehaviour, IActuator
     {
         const int DimensionCount = 3;

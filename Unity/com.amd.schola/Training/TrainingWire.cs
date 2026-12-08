@@ -17,6 +17,7 @@ namespace AMD.Schola.Training
         public int[] shape;
         public float[] values;
         public bool[] boolValues;
+        public int[] intValues;
         public TrainingDimension[] dimensions;
         public int high;
         public int value;
@@ -121,7 +122,7 @@ namespace AMD.Schola.Training
         public TrainingAgentState[] initialStates;
     }
 
-    /// <summary>Conversions for Box, Dict, Discrete and MultiBinary types.</summary>
+    /// <summary>Conversions for Box, Dict, Discrete, MultiDiscrete and MultiBinary types.</summary>
     public static class TrainingWire
     {
         public static TrainingAgentState EncodeState(string id, AgentState state) =>
@@ -189,6 +190,15 @@ namespace AMD.Schola.Training
                 node.kind = "discrete";
                 node.high = discrete.High;
             }
+            else if (
+                space is MultiDiscreteSpace categories
+                && categories.High.Count > 0
+                && categories.High.All(n => n > 0)
+            )
+            {
+                node.kind = "multi_discrete";
+                node.intValues = categories.High.ToArray();
+            }
             else if (space is MultiBinarySpace multiBinary && multiBinary.Shape > 0)
             {
                 // Proto MultiBinarySpace.shape is a scalar; wire as a one-element array
@@ -199,7 +209,7 @@ namespace AMD.Schola.Training
             }
             else
                 throw new NotSupportedException(
-                    "Training supports Box, Dict, and positive Discrete or MultiBinary spaces."
+                    "Training supports Box, Dict, and positive Discrete, MultiDiscrete or MultiBinary spaces."
                 );
         }
 
@@ -234,6 +244,11 @@ namespace AMD.Schola.Training
                 node.kind = "discrete";
                 node.value = discrete.Value;
             }
+            else if (point is MultiDiscretePoint categories)
+            {
+                node.kind = "multi_discrete";
+                node.intValues = categories.Values.ToArray();
+            }
             else if (point is MultiBinaryPoint multiBinary)
             {
                 node.kind = "multi_binary";
@@ -241,7 +256,7 @@ namespace AMD.Schola.Training
             }
             else
                 throw new NotSupportedException(
-                    "Training supports Box, Dict, Discrete and MultiBinary points."
+                    "Training supports Box, Dict, Discrete, MultiDiscrete and MultiBinary points."
                 );
         }
 
@@ -271,6 +286,15 @@ namespace AMD.Schola.Training
                         break;
                     case "discrete":
                         points[i] = new DiscretePoint { Value = node.value };
+                        break;
+                    case "multi_discrete":
+                        points[i] = new MultiDiscretePoint
+                        {
+                            Values = (
+                                node.intValues
+                                ?? throw new ArgumentException("Missing categorical values.")
+                            ).ToList(),
+                        };
                         break;
                     case "multi_binary":
                         points[i] = new MultiBinaryPoint
@@ -341,6 +365,23 @@ namespace AMD.Schola.Training
                 && value.Value < discrete.High
             )
                 return;
+            if (space is MultiDiscreteSpace categories && point is MultiDiscretePoint choices)
+            {
+                if (categories.High.Count == 0 || choices.Values.Count != categories.High.Count)
+                    throw new ArgumentException(
+                        "MultiDiscrete action length does not match its space."
+                    );
+                for (var i = 0; i < categories.High.Count; i++)
+                    if (
+                        categories.High[i] <= 0
+                        || choices.Values[i] < 0
+                        || choices.Values[i] >= categories.High[i]
+                    )
+                        throw new ArgumentException(
+                            "MultiDiscrete action is outside its categories."
+                        );
+                return;
+            }
             if (space is MultiBinarySpace multiBinary && point is MultiBinaryPoint flags)
             {
                 if (flags.Values.Count != multiBinary.Shape)

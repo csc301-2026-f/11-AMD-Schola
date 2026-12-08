@@ -47,6 +47,7 @@ jobs:
             unity:
               - 'Unity/**'
               - '.github/workflows/unity-tests.yml'
+              - '.github/workflows/unity-graphics-tests.yml'
             python:
               - 'Resources/python/**'
               - 'Test/**'
@@ -80,6 +81,15 @@ jobs:
       contents: read
       checks: write
 
+  unity-graphics-tests:
+    needs: changes
+    if: needs.changes.outputs.unity == 'true'
+    uses: ./.github/workflows/unity-graphics-tests.yml
+    secrets: inherit
+    permissions:
+      contents: read
+      checks: write
+
   python:
     needs: changes
     if: needs.changes.outputs.python == 'true'
@@ -98,7 +108,7 @@ jobs:
 
   ci-ok:
     if: always()
-    needs: [changes, checks, unity-tests, python, codegen-check, smoke-test]
+    needs: [changes, checks, unity-tests, unity-graphics-tests, python, codegen-check, smoke-test]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

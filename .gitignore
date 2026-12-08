@@ -92,6 +92,7 @@ documentation/*.bkp
 
 #ONNX files
 *.onnx
+!Unity/com.amd.schola/Tests/EditMode/Policies/TestModels/multi_discrete.onnx
 # Shipped US6 policy used by the ready-to-open inference sample.
 !Unity/com.amd.schola/Samples~/TrainingDemo/Models/reach_target.onnx
 !Unity/com.amd.schola/Samples~/TrainingDemo/Models/danger_zone.onnx

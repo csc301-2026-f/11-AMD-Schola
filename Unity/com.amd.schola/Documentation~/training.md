@@ -186,7 +186,7 @@ generated into `Training/Generated/`. `GymServiceImpl` maps each RPC onto
   reset ids are rejected. The server validates every environment's actions before
   any environment steps. These environments advance sequentially on the main
   thread, not in parallel.
-- Supported values/spaces: **Dict**, **Box** with FLOAT32, **Discrete**, and
+- Supported values/spaces: **Dict**, **Box** with FLOAT32, **Discrete**, **MultiDiscrete**, and
   **MultiBinary**. Unsupported types, mismatched action keys/shapes/lengths,
   NaN/infinity, and actions outside declared bounds fail the RPC with a gRPC
   error status before the environment is stepped.
@@ -330,3 +330,7 @@ short optimizer run; it does not measure task convergence or player/IL2CPP suppo
 Run EditMode tests in Unity Test Runner and `Test/unity` under pytest before
 merging training changes. Live Editor numbers vary by host; treat CI
 `unity-tests` and `python` jobs as the source of truth.
+
+## Physics actuators and camera observations
+
+See [Modular sensors, actuators, and visual training](sensors-and-actuators.md) for component setup, dedicated physics ownership, SB3 teleport compatibility, and visual PPO training/export.

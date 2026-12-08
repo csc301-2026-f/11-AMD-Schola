@@ -2,7 +2,7 @@
 
 ## FPS Defender
 
-Extract the macOS build and open **Schola FPS Defender.app**. It starts in spectator mode with the trained defender. Press **F1** to play, use **WASD** and the mouse to move and aim, and press **R** to restart the round. The game runs the bundled ONNX model in Unity and does not require Python.
+Extract **Schola-FPS-Defender-macOS.zip** and open **Schola FPS Defender.app**. It starts in spectator mode with the trained defender. Press **F1** to play, use **WASD** and the mouse to move and aim, and press **R** to restart the round. The game runs the bundled ONNX model in Unity and does not require Python.
 
 The distributed build includes the Unity FPS Microgame assets as part of the game. See the third-party notices alongside the app and the [Unity Asset Store EULA](https://unity.com/legal/as-terms).
 

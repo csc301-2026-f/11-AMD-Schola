@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using UnityEngine;
 
 namespace AMD.Schola.Training
 {
@@ -132,6 +133,7 @@ namespace AMD.Schola.Training
                 // A failed operation can leave user-defined environment hooks partially advanced.
                 // Require reset before the next step, rather than silently continuing that episode.
                 m_NeedsReset = true;
+                Debug.LogException(error);
                 return new TrainingResponse { ok = false, error = error.Message };
             }
         }

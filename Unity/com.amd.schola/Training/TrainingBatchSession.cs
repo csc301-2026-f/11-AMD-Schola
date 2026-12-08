@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using UnityEngine;
 
 namespace AMD.Schola.Training
 {
@@ -80,6 +81,7 @@ namespace AMD.Schola.Training
                 {
                     m_Started = false;
                     m_NeedsReset = true;
+                    Debug.LogException(error);
                     return new TrainingResponse { ok = false, error = error.Message };
                 }
             }
@@ -175,6 +177,7 @@ namespace AMD.Schola.Training
                     session.RequireReset();
                     session.PhasedEnvironment.SetActiveAgents(Array.Empty<string>());
                 }
+                Debug.LogException(error);
                 return new TrainingResponse { ok = false, error = error.Message };
             }
         }
@@ -294,7 +297,15 @@ namespace AMD.Schola.Training
                             }
                         );
                     if (!result.ok)
-                        throw new InvalidOperationException($"Environment {i}: {result.error}");
+                    {
+                        // TrainingSession already logged the root exception.
+                        m_NeedsReset = true;
+                        return new TrainingResponse
+                        {
+                            ok = false,
+                            error = $"Environment {i}: {result.error}",
+                        };
+                    }
                     if (request.command == "step" && m_AutoReset == 2 && m_Sessions[i].IsCompleted)
                         m_CompletedStates[i] = CopyStates(result.states);
                     response.environments[i] = new TrainingEnvironmentResponse
@@ -312,6 +323,7 @@ namespace AMD.Schola.Training
             catch (Exception error)
             {
                 m_NeedsReset = true;
+                Debug.LogException(error);
                 return new TrainingResponse { ok = false, error = error.Message };
             }
         }

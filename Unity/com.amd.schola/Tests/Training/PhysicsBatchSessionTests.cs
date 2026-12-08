@@ -191,6 +191,7 @@ namespace AMD.Schola.Tests.Training
             Start();
             Assert.That(Handle("step").ok, Is.True);
             var positions = m_Bodies.Select(b => b.position).ToArray();
+            TrainingLogAssert.ExpectException();
             Assert.That(Handle("step", action: 2).ok, Is.False);
             Assert.That(Physics.simulationMode, Is.EqualTo(SimulationMode.Script));
             for (var i = 0; i < m_Bodies.Count; i++)
@@ -321,6 +322,7 @@ namespace AMD.Schola.Tests.Training
             var second = new TrainingBatchSession(new[] { Environment("other") }, 0.02f);
             try
             {
+                TrainingLogAssert.ExpectException();
                 Assert.That(second.Handle(new TrainingRequest { command = "start" }).ok, Is.False);
             }
             finally

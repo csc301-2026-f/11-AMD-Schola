@@ -312,6 +312,13 @@ namespace AMD.Schola.Training
                     );
             }
             ValidateEndpoint(port, requestTimeoutSeconds);
+            if (!Application.runInBackground)
+            {
+                Debug.LogWarning(
+                    "Run In Background is disabled. Training can hang or hit DEADLINE_EXCEEDED when the Editor loses focus. Enable it in Edit → Project Settings → Player.",
+                    this
+                );
+            }
             if (
                 m_DedicatedPhysics
                 && (

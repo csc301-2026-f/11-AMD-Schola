@@ -1,4 +1,4 @@
-# Install, train, export, and adapt Schola (US6)
+# Install, train, export, and adapt Schola
 
 Import **Training Demo** to use the training and ONNX inference scenes. Both scenes use Schola observations and actions. The training scene connects to Python PPO, and the inference scene runs an exported policy in Unity.
 
@@ -135,7 +135,7 @@ Drag the component or its GameObject into the agent's **Sensors** or **Actuators
 
 `PositionSensor` and `TranslateActuator` have a `Coordinates` option. `World` (the default) uses `transform.position`. `Local` uses `transform.localPosition`, which is relative to the parent. When you place several copies of an environment prefab in a grid, use `Local` so each copy sees and moves relative to its own root rather than the scene origin.
 
-Only one controller may send actions to an agent. Disable the gRPC Training Server when using Policy Runner. Transform movement does not provide collision response or advance Rigidbody physics. Use a physics-aware stepper/actuator for physics tasks. Changing only the render mesh preserves the observation/action contract; changing units, bounds, coordinate conventions, rewards, or reset logic changes the learning problem.
+Only one controller may send actions to an agent. Disable the gRPC Training Server when using Policy Runner. Transform movement does not provide collision response or advance Rigidbody physics. For physics tasks, use the Movement or Rotation Actuator with **Dedicated Physics** on the gRPC Training Server, as described in [sensors-and-actuators.md](sensors-and-actuators.md). Changing only the render mesh preserves the observation/action contract; changing units, bounds, coordinate conventions, rewards, or reset logic changes the learning problem.
 
 ## Troubleshooting
 
@@ -144,7 +144,7 @@ Only one controller may send actions to an agent. Disable the gRPC Training Serv
 | Sample missing | Import Training Demo under AMD Schola's Samples; refresh a cached Git package revision if necessary. |
 | Scripts from an older sample | Back up customizations and reimport; package updates do not update Assets copies. |
 | Pink materials | Use Built-In for the baseline or assign pipeline-compatible materials. |
-| Connection timeout | Enter Play Mode first, enable Run In Background, match `--port` to the gRPC Training Server's port, and check Console. On Apple Silicon, run the Editor under Rosetta so the gRPC plugin loads. |
+| Connection timeout | Enter Play Mode first, enable Run In Background, match `--port` to the gRPC Training Server's port, and check Console. If the Console reports that the gRPC library failed to load, restart the Editor so it reloads the native plugin. |
 | Port in use | Stop the other trainer/scene, or change the server port and matching CLI argument. |
 | PPO rejects action bounds | Set Max Displacement above zero; the training sample uses 0.1. |
 | No model / incompatible model | Assign an ONNX ModelAsset; check keys, shapes, bounds, and exported policy compatibility. |

@@ -1,4 +1,4 @@
-# Unity Training (US4)
+# Unity Training
 
 This folder contains the Unity-side training connection. `GrpcTrainingServer`
 hosts Schola's `GymService` in-process and dispatches requests to
@@ -41,8 +41,9 @@ schola unity train --port 8000 --timesteps 128 --checkpoint ckpt/grpc_smoke
 
 **Run Script On Play** launches the same command with the bound port. The gRPC
 assemblies are Editor-only for now, so player builds have no training server.
-Apple Silicon Editors need Rosetta (Grpc.Core ships osx-x64 only). See
-[the training guide](../Documentation~/training.md).
+The native plugin runs on Windows x64, Linux x64 and macOS (Intel and Apple
+Silicon), as described in [`Plugins/Grpc/README.md`](../Plugins/Grpc/README.md).
+See [the training guide](../Documentation~/training.md).
 
 ## Optional direct-gRPC code generation tooling
 
@@ -63,13 +64,13 @@ Output belongs in `Unity/com.amd.schola/Training/Generated/`. This directory is
 reserved for generated C#; regeneration removes stale `.cs` files, preserves
 existing `.meta` files, and leaves `Proto/` and the Python/C++ outputs untouched.
 Import the generated folder in Unity to create metadata, remove metadata for
-deleted sources, and commit the `.cs` and `.meta` files together. The training
-integration must supply compatible Google.Protobuf and gRPC runtime dependencies
-before these sources can compile in Unity; the generator does not install them.
+deleted sources, and commit the `.cs` and `.meta` files together. The generated
+code compiles against the Google.Protobuf and Grpc.Core runtime in
+`../Plugins/Grpc/`; the generator does not install them.
 
-CI validates generation but reports an explicit comparison skip until the training
-team commits its first C# baseline. After that, `codegen-check.yml` runs `--check`,
-generating into a temporary directory and failing for changed, missing, or stale C# files, with a
+The generated baseline is committed, so `codegen-check.yml` runs `--check` on
+every PR that touches `Proto/` or `Training/Generated/`. It generates into a
+temporary directory and fails for changed, missing, or stale C# files, with a
 diff and the regeneration command. `.meta` files are checked separately by
 `checks.yml`. CI checks Git history so deleting even the entire baseline fails.
 `--check` itself always fails when the baseline is missing. For isolated local

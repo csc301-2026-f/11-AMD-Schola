@@ -786,7 +786,7 @@ Resets belong to environments, not agent slots. When several SB3 slots share one
 
 ### 4.4 Platform limits (`<<optional>>`)
 
-`GrpcTrainingServer` and the generated bindings are Editor-only assemblies (plugins in `Plugins/Grpc/`). Grpc.Core 2.46.6 ships no osx-arm64 native library, so Apple Silicon Editors need Rosetta. Player/IL2CPP gRPC and the `-ScholaPort=` player smoke are future work.
+`GrpcTrainingServer` and the generated bindings are Editor-only assemblies (plugins in `Plugins/Grpc/`). The bundled macOS native library is universal (x86_64 and arm64), so Apple Silicon Editors run it natively. Player/IL2CPP gRPC and the `-ScholaPort=` player smoke are future work.
 
 ### 4.5 Historical notes
 
@@ -1037,5 +1037,5 @@ Sources: `Source/Schola/Public/Agent/AgentInterface.h`, `Source/ScholaTraining/P
 | `IPolicy` / `SentisPolicy` | US5 | implemented | Local ONNX; Box obs; Box/Discrete/MultiDiscrete actions; no MultiBinary |
 | `PolicyRunner` | US5 | implemented | Inspector entry: agents + `ModelAsset` → Sentis + stepper; steps every `FramesPerStep` frames and stops on a failed step |
 | `IStepper` / `SimpleStepper` | US5 | implemented | Observe-think-act; no reward or reset |
-| `GrpcTrainingServer` / Unity-hosted `GymService` | US4 | implemented (Editor) | The training transport; loopback :8000, `-ScholaPort=`, one request per `Update`; optional Run Script On Play; player support still future |
+| `GrpcTrainingServer` / Unity-hosted `GymService` | US4 | implemented (Editor) | The training transport; loopback :8000, `-ScholaPort=`, up to **Max Requests Per Frame** requests per `Update` (default 1); optional Run Script On Play; player support still future |
 | `IScholaEnvironment` (Unreal) | Unreal | Unreal | Comparison type. Unity equivalent is `IScholaEnvironment` |

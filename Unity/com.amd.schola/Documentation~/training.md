@@ -1,7 +1,7 @@
-# Train Unity agents through Schola (US4)
+# Train Unity agents through Schola
 
-US4 connects Unity observations, actions, rewards and episode lifecycle to the
-existing Schola Python environment adapters. Users configure their environment
+This guide connects Unity observations, actions, rewards and episode lifecycle
+to the existing Schola Python environment adapters. Users configure their environment
 and reward logic; the package supplies the communication layer.
 
 Unity talks to trainers the same way Unreal does. The **gRPC Training Server**
@@ -51,8 +51,9 @@ This connects to Unity's `GymService` on `127.0.0.1:8000`, trains PPO using
 Schola's existing `VecEnv` and `VecMergeDictActionWrapper`, and saves
 `ckpt/unity_ppo.zip`. The trainer rounds the requested number of timesteps up to
 complete 128-step rollouts. Ctrl+C interrupts training; a checkpoint is saved on
-normal completion. A checkpoint is an SB3 model, not a Unity inference asset;
-model export and loading belong to US5.
+normal completion. A checkpoint is an SB3 model, not a Unity inference asset.
+Add `--export-onnx` to also write an ONNX model, and see [setup.md](setup.md#3-run-onnx-with-python-closed)
+to run it in Unity.
 
 The gRPC runtime (Grpc.Core 2.46.6) ships Editor plugins for Windows x64, Linux
 x64 and macOS x64/ARM64. The universal macOS plugin supports native Apple Silicon
@@ -102,11 +103,11 @@ save guarantee; let normal completion save/export before stopping Play Mode.
 
 ## Connect an existing scene
 
-1. Configure each `ScholaAgent` with sensors and actuators (US1/US2).
+1. Configure each `ScholaAgent` with sensors and actuators.
 
 ### Single-agent scene
 
-2. Add **Schola > Single Agent Environment** (US3) and assign the agent in
+2. Add **Schola > Single Agent Environment** and assign the agent in
    **Agent** (or leave **Agent** empty to auto-collect a lone active
    `ScholaAgent` under its GameObject).
    Training resolves this view through `AsTrainingEnvironment()`, which always
@@ -134,10 +135,11 @@ For several agents in one episode, use a **Multi Agent Environment** instead
 
 Scene changes happen only on Unity's main thread. Each network step calls the
 environment's synchronous `Step` exactly once, applying live agents' actions
-and immediately collecting reward, status and observations. **It does not advance
-Unity physics by a fixed interval.** Use this release with synchronous,
-Transform-based environments. Rigidbody simulation requires a separate stepper
-that advances physics before reward and observation collection.
+and immediately collecting reward, status and observations. By default **it does
+not advance Unity physics**, which suits Transform-based environments. For
+Rigidbody actuators, tick **Dedicated Physics** on the gRPC Training Server so
+each step simulates a fixed physics interval before reward and observation
+collection (see [sensors-and-actuators.md](sensors-and-actuators.md#dedicated-training-session)).
 
 ## Use the existing Python training tools
 

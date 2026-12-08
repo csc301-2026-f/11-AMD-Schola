@@ -15,7 +15,7 @@
 
 ---
 
-Jump to [Demo video](#demo-video) · [About](#about-this-project) · [Project status](#project-status) · [Install](#install) · [Using the package](#using-the-package) · [How it works](#how-it-works) · [Deployment](#deployment) · [Quality and error handling](#quality-and-error-handling) · [Developer guide](#developer-guide) · [Handing over](#handing-over) · [License](#license) · [Unreal Engine plugin](#unreal-engine-plugin)
+Jump to [Demo video](#demo-video) · [About](#about-this-project) · [Key features](#key-features) · [Install](#install) · [Using the package](#using-the-package) · [How it works](#how-it-works) · [Deployment](#deployment) · [Quality and error handling](#quality-and-error-handling) · [Developer guide](#developer-guide) · [Handing over](#handing-over) · [License](#license) · [Unreal Engine plugin](#unreal-engine-plugin)
 
 ## Demo video
 
@@ -40,27 +40,18 @@ Permission: Teaching team only
 
 **What already existed and what we built.** AMD's Schola already had the Unreal Engine plugin in `Source/`, the shared protocol files in `Proto/`, and the Python package in `Resources/python/` with its Gymnasium, Stable-Baselines3 and RLlib wrappers. Our team built everything for Unity, which is the package in [`Unity/com.amd.schola`](Unity/com.amd.schola), the `schola unity train` command in `Resources/python/schola/scripts/unity.py`, small additions to the Python package so that Stable-Baselines3 handles resets shared by several Unity agents and RLlib can train on camera images, the Unity and Python tests in `Unity/com.amd.schola/Tests/` and `Test/unity/`, and the CI and release workflows in [`.github/workflows/`](.github/workflows/). We did not change the Unreal plugin.
 
-## Project status
+## Key features
 
-The full workflow works today. A developer can build agents in Unity, train them through Schola's Python tools, export the result as an ONNX model, and run that model in Unity with Python closed.
+A developer can build agents in Unity, train them through Schola's Python tools, export the result as an ONNX model, and run that model in Unity with Python closed.
 
-**What works**
 - **Agents** with built-in sensors (`PositionSensor`, `RaycastSensor` and `CameraSensor`) and actuators (`TranslateActuator`, `MovementActuator`, `RotationActuator` and `TeleportActuator`). Developers can also write their own sensors and actuators by implementing `ISensor` or `IActuator`.
 - **Data types** matching Schola's protocol, which are Box, Discrete, MultiDiscrete, MultiBinary and Dict.
 - **Episodes** with one agent (`SingleAgentEnvironment`) or many (`MultiAgentEnvironment`), and several environments on one training connection. Agents that finish early behave as they do in Unreal, and all three of Schola's automatic reset modes work.
-- **Training** from Unity's gRPC Training Server, either by pressing Play (**Run Script On Play**) or with `schola unity train` in a terminal. Stable-Baselines3 PPO and RLlib are supported, including camera images, and training can move objects directly or simulate Rigidbody physics (**Dedicated Physics**).
+- **Training** in the Unity Editor from Unity's gRPC Training Server, either by pressing Play (**Run Script On Play**) or with `schola unity train` in a terminal. Stable-Baselines3 PPO and RLlib are supported, including camera images, and training can move objects directly or simulate Rigidbody physics (**Dedicated Physics**).
 - **Running trained models** with `PolicyRunner` and `SentisPolicy`, including Rigidbody agents driven on Unity's physics tick.
 - **Editor support** on Windows x64, Linux x64 and macOS (Intel and Apple Silicon).
 - **A setup guide and the Training Demo sample**, with four ready-made scenes, two trained models and menu items that rebuild each scene.
 - **CI** on every pull request with Unity, graphics, Python, formatting and code-generation checks, plus a release workflow.
-
-**What is not done yet**
-- Training inside a **built game** (a player or IL2CPP build). The training server runs in the Unity Editor only, so the CI jobs that build and run a player stay switched off until it does.
-- **Batched inference.** `SentisPolicy` runs one agent per call, and it does not accept MultiBinary actions.
-- **Untested setups**, which are HDRP for the camera sensor, GPU inference backends, 2D physics, and URP or HDRP materials for the sample scenes, which are tested with the Built-In render pipeline.
-- **Image models** with memory (recurrent policies) or algorithms other than PPO.
-- **Interface renames** AMD suggested in November, which are drafted in an open pull request ([#38](https://github.com/csc301-2026-f/11-AMD-Schola/pull/38)).
-- **A published release.** The release workflow is ready, but no `unity-v` tag has been pushed yet.
 
 ## Install
 
@@ -338,8 +329,6 @@ New source files carry AMD's copyright header. More detail is in [CONTRIBUTING.m
 
 The code is MIT-licensed and lives in a fork of AMD's Schola repository, so AMD can merge `Unity/com.amd.schola`, `Resources/python/schola/scripts/unity.py` and `Test/unity/` back into upstream Schola with contributor attribution. Nothing runs on a server and no cloud accounts were used, so taking over needs only access to this GitHub repository and, for CI, a Unity license stored as the three secrets in [CI and secrets](#ci-and-secrets).
 
-The work we suggest next, roughly in order of value, is the interface renames in [#38](https://github.com/csc301-2026-f/11-AMD-Schola/pull/38), training inside built players, batched inference, a published `unity-v0.1.0` release, and testing the camera sensor and sample scenes with HDRP and URP. Each item is described under [What is not done yet](#project-status).
-
 ## License
 
 This project is released under the **MIT License**. See [LICENSE.txt](LICENSE.txt) (Copyright (c) 2023-2026 Advanced Micro Devices, Inc.).
@@ -354,71 +343,7 @@ Third-party dependencies such as Unity Inference Engine, gRPC and Protobuf keep 
 
 ## Unreal Engine plugin
 
-The rest of this README is upstream Schola's guide to the Unreal Engine plugin, which our team did not change. For Unity, see [Install](#install) above.
-
-### Install Unreal Engine
-
-As the upstream Schola plugin is an Unreal Engine project, you will need to first install Unreal Engine. Refer to the table below to identify the correct version of Unreal Engine for each version of Schola.
-
->[!NOTE]
-> Each Schola release may be compatible with other versions of Unreal Engine beyond the ones listed here, however these are the version(s) tested for each release.
-
-| Schola version | Unreal Version |
-| -------------- | -------------- |
-| **2.1** | **5.5-5.7** |
-| 2.0 | 5.5-5.6 |
-| 1.3 | 5.5-5.6 |
-| 1.2 | 5.5 |
-| 1.1 | 5.5 |
-| 1.0 | 5.4 |
-
-### Installing Schola Into Your Unreal Project
-
-To use the Unreal plugin in an existing Unreal Engine project, copy this repository to the `/Plugins` folder of your project, and pip install the Schola python package in `/Resources/python` using `pip install -e <path-to-plugin>/Resources/python[all]` (the folder that contains `pyproject.toml`).
-
-> [!IMPORTANT]
-> Since Schola is provided as C++ source you must recompile your project after adding it. Otherwise, you will receive a warning about Schola being built for another version of Unreal Engine regardless of what version you are using.
-
-### Dependencies
-
-#### Python
-
-See `Resources/python/pyproject.toml` for a comprehensive list of dependencies. The following **optional dependency extras** are available when installing with pip (for example `pip install -e ./Resources/python[sb3]`):
-
-| Extra | Description |
-| ----- | ----------- |
-| `sb3` | Dependencies for running training with Stable Baselines 3 |
-| `rllib` | Dependencies for running training with RLlib |
-| `minari` | Dependencies for collecting Minari datasets with Schola |
-| `all` | Equivalent to installing `sb3`, `rllib`, and `minari` together |
-| `docs` | Dependencies for building documentation with Sphinx |
-
-Test dependencies are declared under `[dependency-groups]` in `pyproject.toml`, not as a pip extra. Install them with **`pip install --group test`** (for example `pip install --group test -e ./Resources/python[all]` from your project, or the same with `cd` into `Resources/python` first).
-
-#### C++
-
-All C++ dependencies for using Schola are bundled with the plugin under `/Source/ThirdParty` and do not need to be installed separately. These consist of `gRPC`, `protobuf` and `absl` (a dependency of gRPC).
-
-### Build and Test
-
->[!IMPORTANT]
-> Schola comes with all dependencies included. Only run these if you encounter issues during the setup.
-
-#### Building Third Party Dependencies
-
-Third party dependencies, specifically gRPC and Protobuf can be built using `Schola\Plugins\Schola\Resources\Build\windows_dependencies.bat` or `Schola\Plugins\Schola\Resources\Build\linux_dependencies.sh` depending on your OS. This will update the plugin ThirdParty folder to include copies of the dependencies including .lib/.a files, and copy protoc, and relevant plugins to the tools directory.
-
-#### Generating gRPC/Protobuf Code
-
-To generate code for gRPC and Protobuf run `schola compile-proto`. This will generate `*.pb.cc`, `*.pb.h` and `*.pb.py` files to the correct folders as well as fix several bugs in the default generator (e.g. ignore warnings in C++ code, and fix relative imports for python).
-
-#### Generating Documentation
-
-Documentation for Schola is built using a combination of Doxygen + Sphinx + Breathe.
-
-1. Install Doxygen from [the website](https://www.doxygen.nl/).
-2. Install documentation requirements for Schola using pip, for example `pip install -e "./Resources/python[docs]"` from the plugin root (or `pip install -e ".[docs]"` after `cd` into `Resources/python`).
-3. Run the command `schola build-docs --builder html` from the root of this project (or supply the path to the plugin folder).
+This repository also contains upstream Schola's Unreal Engine plugin in `Source/`, which our team did not change. Its install, build and documentation steps are in the [upstream Schola README](https://github.com/GPUOpen-LibrariesAndSDKs/Schola#readme) and the [Schola documentation](https://gpuopen.com/manuals/schola/schola-index/).
 
 ## Contact
 

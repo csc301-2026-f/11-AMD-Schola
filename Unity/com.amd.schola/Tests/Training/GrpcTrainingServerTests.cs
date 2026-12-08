@@ -761,12 +761,15 @@ namespace AMD.Schola.Tests.Training
                         Is.EquivalentTo(new[] { 0 })
                     );
                 if (count == 1 && mode == 2)
+                {
+                    TrainingLogAssert.ExpectException();
                     Assert.Throws<RpcException>(() =>
                         Exchange(
                             server,
                             client => client.UpdateStateAsync(BatchStep(count, agents, true))
                         )
                     );
+                }
                 else
                 {
                     var next = Exchange(
@@ -837,6 +840,7 @@ namespace AMD.Schola.Tests.Training
                 Assert.Throws<RpcException>(() =>
                     Exchange(server, client => client.UpdateStateAsync(BatchStep(1, 1)))
                 );
+                TrainingLogAssert.ExpectException();
                 Assert.Throws<RpcException>(() =>
                     Exchange(
                         server,
@@ -845,6 +849,7 @@ namespace AMD.Schola.Tests.Training
                 );
                 Assert.That(a.Steps, Is.Zero);
                 Assert.That(b.Steps, Is.Zero);
+                TrainingLogAssert.ExpectException();
                 Assert.Throws<RpcException>(() =>
                     Exchange(server, client => client.UpdateStateAsync(BatchStep(2, 1)))
                 );

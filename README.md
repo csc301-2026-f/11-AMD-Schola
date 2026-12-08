@@ -19,7 +19,7 @@ Jump to [Demo video](#demo-video) · [About](#about-this-project) · [Key featur
 
 ## Demo video
 
-**[Watch the Schola for Unity demo](VIDEO_LINK_GOES_HERE)**
+**[Watch the Schola for Unity demo](https://www.youtube.com/watch?v=Bpg3r4ZWjqU)**
 
 Permission: Teaching team only
 
@@ -340,10 +340,6 @@ This project is released under the **MIT License**. See [LICENSE.txt](LICENSE.tx
 - By contributing, you agree that your contributions are licensed under the same terms.
 
 Third-party dependencies such as Unity Inference Engine, gRPC and Protobuf keep their own licenses.
-
-## Unreal Engine plugin
-
-This repository also contains upstream Schola's Unreal Engine plugin in `Source/`, which our team did not change. Its install, build and documentation steps are in the [upstream Schola README](https://github.com/GPUOpen-LibrariesAndSDKs/Schola#readme) and the [Schola documentation](https://gpuopen.com/manuals/schola/schola-index/).
 
 ## Contact
 

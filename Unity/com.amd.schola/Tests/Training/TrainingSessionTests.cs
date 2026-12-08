@@ -204,8 +204,10 @@ namespace AMD.Schola.Tests.Training
         {
             var env = new Environment();
             var session = new TrainingSession(env);
+            TrainingLogAssert.ExpectException();
             Assert.That(session.Handle(Step()).ok, Is.False);
             Assert.That(session.Handle(Request("start")).ok, Is.True);
+            TrainingLogAssert.ExpectException();
             Assert.That(session.Handle(Step()).ok, Is.False);
             Assert.That(
                 session
@@ -289,6 +291,8 @@ namespace AMD.Schola.Tests.Training
             session.Handle(new TrainingRequest { command = "start", autoreset = mode });
             session.Handle(Request("reset"));
             Assert.That(session.Handle(Step()).hasInitial, Is.False);
+            if (mode == 2)
+                TrainingLogAssert.ExpectException();
             var next = session.Handle(Step());
             Assert.That(env.Steps, Is.EqualTo(1));
             Assert.That(next.ok, Is.EqualTo(mode == 1));
@@ -307,8 +311,10 @@ namespace AMD.Schola.Tests.Training
             var session = new TrainingSession(env);
             session.Handle(Request("start"));
             session.Handle(Request("reset"));
+            TrainingLogAssert.ExpectException();
             Assert.That(session.Handle(Step(2)).ok, Is.False);
             Assert.That(env.Steps, Is.Zero);
+            TrainingLogAssert.ExpectException();
             Assert.That(session.Handle(Step()).ok, Is.False);
             session.Handle(Request("reset"));
             Assert.That(session.Handle(Step()).ok, Is.True);
@@ -325,6 +331,7 @@ namespace AMD.Schola.Tests.Training
             session.Handle(Request("close"));
             Assert.That(session.Handle(Request("start")).ok, Is.True);
             Assert.That(env.Initializes, Is.EqualTo(1));
+            TrainingLogAssert.ExpectException();
             Assert.That(session.Handle(Step()).ok, Is.False);
             session.Handle(Request("reset"));
             Assert.That(env.Position, Is.Zero);
@@ -382,6 +389,7 @@ namespace AMD.Schola.Tests.Training
             Assert.That(Observation(State(response.states, TeamEnvironment.A)), Is.EqualTo(0.5f));
             Assert.That(Observation(State(response.states, TeamEnvironment.B)), Is.EqualTo(1.5f));
 
+            TrainingLogAssert.ExpectException();
             var rejected = session.Handle(
                 TeamStep(Action(TeamEnvironment.A, 1.5f), Action(TeamEnvironment.B, 1.5f))
             );
@@ -416,10 +424,12 @@ namespace AMD.Schola.Tests.Training
                     break;
             }
 
+            TrainingLogAssert.ExpectException();
             var response = session.Handle(TeamStep(actions));
 
             Assert.That(response.ok, Is.False);
             Assert.That(env.Steps, Is.Zero);
+            TrainingLogAssert.ExpectException();
             Assert.That(session.Handle(TeamStep()).ok, Is.False);
             session.Handle(Request("reset"));
             Assert.That(session.Handle(TeamStep()).ok, Is.True);
@@ -453,6 +463,7 @@ namespace AMD.Schola.Tests.Training
             Assert.That(Observation(State(second.states, TeamEnvironment.B)), Is.EqualTo(1.75f));
 
             // An invalid action for a finished agent is rejected (it would revive and step).
+            TrainingLogAssert.ExpectException();
             var invalid = session.Handle(
                 TeamStep(Action(TeamEnvironment.A, 99), Action(TeamEnvironment.B, 0.25f))
             );
@@ -504,6 +515,7 @@ namespace AMD.Schola.Tests.Training
             // The new episode has every agent live again.
             env.Terminate.Clear();
             env.Truncate.Clear();
+            TrainingLogAssert.ExpectException();
             Assert.That(session.Handle(TeamStep(Action(TeamEnvironment.B, 0.25f))).ok, Is.False);
             session.Handle(Request("reset"));
             Assert.That(session.Handle(TeamStep()).ok, Is.True);
@@ -553,6 +565,7 @@ namespace AMD.Schola.Tests.Training
             var session = StartedTeam(env, 2);
             Assert.That(session.Handle(TeamStep()).ok, Is.True);
 
+            TrainingLogAssert.ExpectException();
             Assert.That(session.Handle(TeamStep()).ok, Is.False);
 
             Assert.That(env.Steps, Is.EqualTo(1));
@@ -569,10 +582,12 @@ namespace AMD.Schola.Tests.Training
             env.Reward[TeamEnvironment.B] = float.NaN;
             var session = StartedTeam(env);
 
+            TrainingLogAssert.ExpectException();
             var response = session.Handle(TeamStep());
 
             Assert.That(response.ok, Is.False);
             Assert.That(response.error, Does.Contain(TeamEnvironment.B));
+            TrainingLogAssert.ExpectException();
             Assert.That(session.Handle(TeamStep()).ok, Is.False);
         }
 
@@ -582,6 +597,7 @@ namespace AMD.Schola.Tests.Training
             var env = new TeamEnvironment { OmitFromStep = TeamEnvironment.B };
             var session = StartedTeam(env);
 
+            TrainingLogAssert.ExpectException();
             var response = session.Handle(TeamStep());
 
             Assert.That(response.ok, Is.False);

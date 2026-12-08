@@ -193,6 +193,7 @@ namespace AMD.Schola.Tests.Training
         public void InvalidActionInSecondTeam_LeavesAllFourAgentsUnmoved()
         {
             var batch = Create(0);
+            TrainingLogAssert.ExpectException();
             var result = batch.Handle(
                 Step(
                     Entry(0, Action(0, .1f), Action(1, .1f)),

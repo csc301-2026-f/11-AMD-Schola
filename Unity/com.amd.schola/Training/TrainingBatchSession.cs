@@ -297,7 +297,15 @@ namespace AMD.Schola.Training
                             }
                         );
                     if (!result.ok)
-                        throw new InvalidOperationException($"Environment {i}: {result.error}");
+                    {
+                        // TrainingSession already logged the root exception.
+                        m_NeedsReset = true;
+                        return new TrainingResponse
+                        {
+                            ok = false,
+                            error = $"Environment {i}: {result.error}",
+                        };
+                    }
                     if (request.command == "step" && m_AutoReset == 2 && m_Sessions[i].IsCompleted)
                         m_CompletedStates[i] = CopyStates(result.states);
                     response.environments[i] = new TrainingEnvironmentResponse

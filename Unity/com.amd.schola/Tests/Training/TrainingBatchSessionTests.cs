@@ -197,6 +197,7 @@ namespace AMD.Schola.Tests.Training
             Assert.That(next.ok, Is.True, next.error);
             Assert.That(environment.Resets, Is.EqualTo(2));
             Assert.That(environment.Steps, Is.EqualTo(1));
+            TrainingLogAssert.ExpectException();
             var missing = batch.Handle(
                 new TrainingRequest { command = "step", environments = entries }
             );
@@ -348,6 +349,7 @@ namespace AMD.Schola.Tests.Training
                 batch.Handle(new TrainingRequest { command = "start", autoreset = 0 }).ok,
                 Is.True
             );
+            TrainingLogAssert.ExpectException();
             Assert.That(batch.Handle(request).ok, Is.False);
             Assert.That(batch.Handle(Reset()).ok, Is.True);
             request.environments[0] = Entry(0, 0.25f);
@@ -457,11 +459,14 @@ namespace AMD.Schola.Tests.Training
             var a = new Environment { Goal = 10 };
             var b = new Environment { Goal = 10, FailInitialize = true };
             var batch = new TrainingBatchSession(new IScholaEnvironment[] { a, b });
+            TrainingLogAssert.ExpectException();
             Assert.That(batch.Handle(new TrainingRequest { command = "start" }).ok, Is.False);
             b.FailInitialize = false;
+            TrainingLogAssert.ExpectException();
             Assert.That(batch.Handle(Reset()).ok, Is.False);
             Assert.That(a.Resets, Is.Zero);
             Assert.That(b.Resets, Is.Zero);
+            TrainingLogAssert.ExpectException();
             Assert.That(batch.Handle(new TrainingRequest { command = "definition" }).ok, Is.False);
             Assert.That(batch.Handle(new TrainingRequest { command = "start" }).ok, Is.True);
             Assert.That(a.Initializes, Is.EqualTo(1));
@@ -476,6 +481,7 @@ namespace AMD.Schola.Tests.Training
             var a = new Environment();
             var b = new Environment();
             var batch = new TrainingBatchSession(new IScholaEnvironment[] { a, b });
+            TrainingLogAssert.ExpectException();
             Assert.That(
                 batch.Handle(new TrainingRequest { command = "start", autoreset = mode }).ok,
                 Is.False
@@ -564,6 +570,7 @@ namespace AMD.Schola.Tests.Training
                 default:
                     throw new ArgumentException(failure);
             }
+            TrainingLogAssert.ExpectException();
             var response = batch.Handle(request);
             Assert.That(response.ok, Is.False);
             Assert.That(response.environments, Is.Null);
@@ -590,6 +597,7 @@ namespace AMD.Schola.Tests.Training
                 failure == "null_option" ? new TrainingEntry[] { null }
                 : failure == "null_key" ? new[] { new TrainingEntry() }
                 : new[] { option, option };
+            TrainingLogAssert.ExpectException();
             Assert.That(batch.Handle(request).ok, Is.False);
             Assert.That(a.SeedCalls + b.SeedCalls, Is.Zero);
             Assert.That(a.OptionCalls + b.OptionCalls, Is.Zero);
@@ -632,11 +640,13 @@ namespace AMD.Schola.Tests.Training
             reset.environments[1].hasSeed = true;
             var failing =
                 failure == "reset" || failure == "seed" || failure == "options" ? reset : step;
+            TrainingLogAssert.ExpectException();
             var response = batch.Handle(failing);
             Assert.That(response.ok, Is.False);
             Assert.That(response.error, Does.Contain("Environment 1"));
             Assert.That(response.environments, Is.Null);
             var steps = a.Steps + b.Steps;
+            TrainingLogAssert.ExpectException();
             Assert.That(batch.Handle(step).ok, Is.False);
             Assert.That(a.Steps + b.Steps, Is.EqualTo(steps));
             b.FailStep = b.BadReward = b.FailReset = b.FailSeed = b.FailOptions = false;
@@ -654,6 +664,7 @@ namespace AMD.Schola.Tests.Training
             var batch = new TrainingBatchSession(new IScholaEnvironment[] { a, b });
             batch.Handle(new TrainingRequest { command = "start" });
             batch.Handle(Reset());
+            TrainingLogAssert.ExpectException();
             var invalid = batch.Handle(
                 new TrainingRequest
                 {
@@ -669,6 +680,7 @@ namespace AMD.Schola.Tests.Training
                 command = "step",
                 environments = new[] { Entry(0, 0.5f), Entry(1, 0.25f) },
             };
+            TrainingLogAssert.ExpectException();
             Assert.That(batch.Handle(valid).ok, Is.False);
             Assert.That(batch.Handle(Reset()).ok, Is.True);
             Assert.That(batch.Handle(valid).ok, Is.True);
